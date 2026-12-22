@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="pl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Beside Reader</title>
+    <meta
+      name="description"
+      content="Beside Reader — czytnik EPUB z polskimi podpowiedziami obok tekstu."
+    />
+    <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="css/app.css?v=18" />
+  </head>
+  <body>
+    <div id="splash" class="splash" aria-live="polite">
+      <img id="splash-brand" src="splash-brand.png?v=2" alt="Sableworks" />
+      <img id="splash-app" class="hidden" src="splash-app.png?v=2" alt="Beside Reader" />
+      <p class="splash-credit" id="splash-credit">made by Mateusz Blumensztajn</p>
+    </div>
+
+    <main id="app" class="hidden">
+      <section id="start" class="start">
+        <header class="start-head">
+          <p class="eyebrow">Sableworks</p>
+          <h1>Beside Reader</h1>
+          <p class="lead">
+            Otwórz książkę EPUB bez DRM. Trudniejsze słowa zostaną pogrubione,
+            a polskie znaczenie pojawi się obok tekstu.
+          </p>
+        </header>
+
+        <fieldset>
+          <legend>Język książki</legend>
+          <div class="choice-row" id="lang-choices">
+            <button type="button" data-lang="en">Angielski</button>
+            <button type="button" data-lang="de">Niemiecki</button>
+          </div>
+        </fieldset>
+
+        <fieldset>
+          <legend>Poziom</legend>
+          <div class="choice-row" id="level-choices">
+            <button type="button" data-level="B1">B1</button>
+            <button type="button" data-level="B2">B2</button>
+            <button type="button" data-level="C1">C1</button>
+            <button type="button" data-level="C2">C2</button>
+          </div>
+        </fieldset>
+
+        <div class="start-actions">
+          <label class="file-btn">
+            Wczytaj EPUB
+            <input id="epub-input" type="file" accept=".epub,application/epub+zip" />
+          </label>
+          <button type="button" id="sample-en" class="ghost hidden">Przykład: The Quiet Ledger</button>
+          <button type="button" id="sample-de" class="ghost hidden">Przykład: Das stille Konto</button>
+        </div>
+        <p id="start-status" class="status" role="status"></p>
+      </section>
+
+      <section id="reader" class="reader hidden">
+        <header class="reader-bar">
+          <button type="button" id="back-btn" class="ghost">Start</button>
+          <div class="reader-meta">
+            <strong id="book-title"></strong>
+            <span id="chapter-title"></span>
+          </div>
+          <div class="reader-tools">
+            <button type="button" id="font-down" aria-label="Mniejsza czcionka">A−</button>
+            <button type="button" id="font-up" aria-label="Większa czcionka">A+</button>
+          </div>
+        </header>
+
+        <div class="reader-stage">
+          <article id="page" class="page" aria-live="polite"></article>
+          <aside id="glosses" class="glosses" aria-label="Podpowiedzi"></aside>
+        </div>
+
+        <footer class="reader-foot">
+          <button type="button" id="prev-page">Poprzednia</button>
+          <p id="page-label"></p>
+          <button type="button" id="next-page">Następna</button>
+        </footer>
+      </section>
+    </main>
+
+    <div id="hover-cloud" class="hover-cloud hidden" role="tooltip">
+      <strong id="hover-word"></strong>
+      <p id="hover-body"></p>
+    </div>
+
+    <script type="module" src="js/app.js?v=20"></script>
+  </body>
+</html>
