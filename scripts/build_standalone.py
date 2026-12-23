@@ -42,8 +42,8 @@ def main() -> None:
         "de": packed_json(ROOT / "data" / "de-pl.json"),
     }
     samples = {
-        "the-quiet-ledger.epub": base64.b64encode((ROOT / "samples" / "the-quiet-ledger.epub").read_bytes()).decode("ascii"),
-        "das-stille-konto.epub": base64.b64encode((ROOT / "samples" / "das-stille-konto.epub").read_bytes()).decode("ascii"),
+        "the-glass-key.epub": base64.b64encode((ROOT / "samples" / "the-glass-key.epub").read_bytes()).decode("ascii"),
+        "der-glaeserne-schluessel.epub": base64.b64encode((ROOT / "samples" / "der-glaeserne-schluessel.epub").read_bytes()).decode("ascii"),
     }
     favicon = data_uri(ROOT / "favicon.svg", "image/svg+xml")
     brand = data_uri(ROOT / "splash-brand.png", "image/png")

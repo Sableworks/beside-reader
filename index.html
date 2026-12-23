@@ -25,7 +25,8 @@
           <h1>Beside Reader</h1>
           <p class="lead">
             Otwórz książkę EPUB bez DRM. Trudniejsze słowa zostaną pogrubione,
-            a polskie znaczenie pojawi się obok tekstu.
+            a polskie znaczenie pojawi się obok tekstu. Przykład pokazuje,
+            jak zmieniają się oznaczenia na wybranym poziomie.
           </p>
         </header>
 
@@ -52,8 +53,9 @@
             Wczytaj EPUB
             <input id="epub-input" type="file" accept=".epub,application/epub+zip" />
           </label>
-          <button type="button" id="sample-en" class="ghost hidden">Przykład: The Quiet Ledger</button>
-          <button type="button" id="sample-de" class="ghost hidden">Przykład: Das stille Konto</button>
+          <button type="button" id="sample-en" class="ghost hidden">Przykład: The Glass Key</button>
+          <button type="button" id="sample-de" class="ghost hidden">Przykład: Der gläserne Schlüssel</button>
+          <button type="button" id="resume-book" class="ghost hidden">Wróć do ostatniej książki</button>
         </div>
         <p id="start-status" class="status" role="status"></p>
       </section>
@@ -89,6 +91,6 @@
       <p id="hover-body"></p>
     </div>
 
-    <script type="module" src="js/app.js?v=21"></script>
+    <script type="module" src="js/app.js?v=23"></script>
   </body>
 </html>

@@ -18,12 +18,37 @@ const state = {
   level: localStorage.getItem("beside.level") || "",
   fontSize: Number(localStorage.getItem("beside.font") || 21),
   book: null,
+  bookId: "",
+  hasLastBook: false,
   analysis: null,
   lexicon: null,
   chapter: 0,
   page: 0,
   pages: [],
 };
+
+function positionKey() {
+  return state.bookId ? `beside.pos:${state.bookId}:${state.lang}:${state.level}` : "";
+}
+
+function savePosition() {
+  const key = positionKey();
+  if (!key) return;
+  localStorage.setItem(key, JSON.stringify({ chapter: state.chapter, page: state.page }));
+}
+
+function restorePosition() {
+  const key = positionKey();
+  if (!key) return;
+  try {
+    const saved = JSON.parse(localStorage.getItem(key) || "null");
+    if (!saved) return;
+    if (saved.chapter >= 0 && saved.chapter < state.analysis.length) state.chapter = saved.chapter;
+    state.page = saved.page >= 0 ? saved.page : 0;
+  } catch {
+    // A damaged position entry can be ignored.
+  }
+}
 
 function setStatus(text) {
   statusEl.textContent = text;
@@ -38,15 +63,49 @@ function markChoices() {
   }
   document.getElementById("sample-en").classList.toggle("hidden", state.lang !== "en");
   document.getElementById("sample-de").classList.toggle("hidden", state.lang !== "de");
+  document.getElementById("resume-book").classList.toggle("hidden", !(state.lang && state.level && state.hasLastBook));
 }
 
 function openDb() {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open("beside-reader", 1);
-    request.onupgradeneeded = () => request.result.createObjectStore("analysis");
+    const request = indexedDB.open("beside-reader", 2);
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains("analysis")) db.createObjectStore("analysis");
+      if (!db.objectStoreNames.contains("books")) db.createObjectStore("books");
+    };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
   });
+}
+
+async function saveLastBook(buffer, label) {
+  try {
+    const db = await openDb();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction("books", "readwrite");
+      tx.objectStore("books").put({ label, buffer }, "last");
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    state.hasLastBook = true;
+  } catch {
+    // Reading can continue even if the last book cannot be stored.
+  }
+}
+
+async function loadLastBook() {
+  try {
+    const db = await openDb();
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction("books", "readonly");
+      const request = tx.objectStore("books").get("last");
+      request.onsuccess = () => resolve(request.result || null);
+      request.onerror = () => reject(request.error);
+    });
+  } catch {
+    return null;
+  }
 }
 
 async function cacheGet(key) {
@@ -172,6 +231,7 @@ function showPage() {
   document.getElementById("chapter-title").textContent = chapter.title;
   document.getElementById("page-label").textContent =
     `Dział ${state.chapter + 1} z ${state.analysis.length} · strona ${state.page + 1} z ${state.pages.length}`;
+  savePosition();
 }
 
 async function openBuffer(buffer, label) {
@@ -179,6 +239,7 @@ async function openBuffer(buffer, label) {
   setStatus("Otwieram książkę…");
   const book = await parseEpub(buffer);
   const id = await sha256(buffer);
+  state.bookId = id;
   const key = `${id}:${state.lang}:${state.level}:v9`;
   state.lexicon = await loadLexicon(state.lang);
   let analysis = await cacheGet(key);
@@ -191,9 +252,11 @@ async function openBuffer(buffer, label) {
   state.analysis = analysis;
   state.chapter = 0;
   state.page = 0;
+  restorePosition();
   start.classList.add("hidden");
   reader.classList.remove("hidden");
   showPage();
+  await saveLastBook(buffer, label || book.title);
   setStatus(label || "");
 }
 
@@ -240,14 +303,27 @@ function bind() {
     }
   });
   document.getElementById("sample-en").addEventListener("click", () => {
-    openSample("the-quiet-ledger.epub").catch((error) => setStatus(error.message));
+    openSample("the-glass-key.epub").catch((error) => setStatus(error.message));
   });
   document.getElementById("sample-de").addEventListener("click", () => {
-    openSample("das-stille-konto.epub").catch((error) => setStatus(error.message));
+    openSample("der-glaeserne-schluessel.epub").catch((error) => setStatus(error.message));
   });
   document.getElementById("back-btn").addEventListener("click", () => {
     reader.classList.add("hidden");
     start.classList.remove("hidden");
+    markChoices();
+  });
+  document.getElementById("resume-book").addEventListener("click", async () => {
+    const saved = await loadLastBook();
+    if (!saved?.buffer) {
+      setStatus("Nie znaleziono ostatniej książki.");
+      return;
+    }
+    try {
+      await openBuffer(saved.buffer, saved.label || "");
+    } catch (error) {
+      setStatus(error.message || "Nie udało się otworzyć ostatniej książki.");
+    }
   });
   document.getElementById("font-up").addEventListener("click", () => {
     state.fontSize = Math.min(30, state.fontSize + 1);
@@ -295,6 +371,7 @@ function bind() {
 }
 
 async function boot() {
+  state.hasLastBook = Boolean(await loadLastBook());
   markChoices();
   bind();
   const brand = document.getElementById("splash-brand");

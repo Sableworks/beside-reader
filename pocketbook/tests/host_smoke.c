@@ -25,7 +25,7 @@ static int has_phrase(const Book *book, const char *needle) {
 
 int main(int argc, char **argv) {
   const char *en_path = argc > 1 ? argv[1] : "pocketbook/data/en-pl.brl";
-  const char *epub_path = argc > 2 ? argv[2] : "samples/the-quiet-ledger.epub";
+  const char *epub_path = argc > 2 ? argv[2] : "samples/the-glass-key.epub";
   Lexicon en;
   clock_t t0 = clock();
   if (!lexicon_load(&en, en_path)) return fail("load en");
@@ -52,7 +52,7 @@ int main(int argc, char **argv) {
   char err[160];
   t0 = clock();
   if (!epub_load(epub_path, &book, err, sizeof(err))) return fail(err);
-  if (book.count < 3) return fail("expected 3 chapters");
+  if (book.count < 4) return fail("expected 4 chapters");
   if (!analyze_book(&book, &en, "en", "B1")) return fail("analyze");
   fprintf(stderr, "epub+analyze %.2fs chapters=%d\n", (double)(clock() - t0) / CLOCKS_PER_SEC, book.count);
 

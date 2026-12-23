@@ -122,12 +122,14 @@ check("the is not hard at B1", !isHard(lookup(en, "the"), "B1"));
 check("Häuser resolves", Boolean(lookup(de, "Häuser")), JSON.stringify(lookup(de, "Häuser")));
 check("aufstehen resolves", lookup(de, "aufstehen")?.lemma === "aufstehen");
 
-const enBook = parseSample(join(ROOT, "samples/the-quiet-ledger.epub"));
-const deBook = parseSample(join(ROOT, "samples/das-stille-konto.epub"));
-check("English sample has 3 chapters", enBook.chapters.length === 3, String(enBook.chapters.length));
-check("German sample has 3 chapters", deBook.chapters.length === 3, String(deBook.chapters.length));
-check("English sample title", /Quiet Ledger/i.test(enBook.title), enBook.title);
-check("German sample title", /stille Konto/i.test(deBook.title), deBook.title);
+const enBook = parseSample(join(ROOT, "samples/the-glass-key.epub"));
+const deBook = parseSample(join(ROOT, "samples/der-glaeserne-schluessel.epub"));
+check("English sample has 4 chapters", enBook.chapters.length === 4, String(enBook.chapters.length));
+check("German sample has 4 chapters", deBook.chapters.length === 4, String(deBook.chapters.length));
+check("English sample title", /Glass Key/i.test(enBook.title), enBook.title);
+check("German sample title", /gläserne Schlüssel/i.test(deBook.title), deBook.title);
+check("English sample opens as a story", /Mara Ellison reached the harbour museum/i.test(enBook.chapters[0].blocks.map((block) => block.text).join(" ")));
+check("German sample opens as a story", /Lena Vogt kam nach Mitternacht/i.test(deBook.chapters[0].blocks.map((block) => block.text).join(" ")));
 
 const enB1 = analyzeBook(enBook, en, "en", "B1");
 const enC2 = analyzeBook(enBook, en, "en", "C2");
@@ -142,6 +144,7 @@ check("Owen is not marked", !enHard.includes("Owen"));
 check("phrase come to the rescue is marked", enHard.some((text) => /come to the rescue/i.test(text)), enHard.filter((t) => /rescue/i.test(t)).join(" | "));
 check("inflected phrase came to the rescue is marked", enHard.some((text) => /came to the rescue/i.test(text)), enHard.filter((t) => /rescue/i.test(t)).join(" | "));
 check("C2 marks fewer words than B1", hardTexts(enC2).length < enHard.length, `${hardTexts(enC2).length} vs ${enHard.length}`);
+check("B1 sample is a denser showcase than C2", hardTexts(enB1).length > hardTexts(enC2).length * 3, `${hardTexts(enB1).length} vs ${hardTexts(enC2).length}`);
 
 const chapter1 = enB1[0];
 const glossed = [];

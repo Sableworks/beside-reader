@@ -22,4 +22,4 @@ Level cutoffs use frequency estimates from [wordfreq](https://github.com/rspeer/
 
 ## Sample books
 
-`The Quiet Ledger` and `Das stille Konto` are original sample texts written for this project.
+`The Glass Key` and `Der gläserne Schlüssel` are original sample texts written for this project.

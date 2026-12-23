@@ -10,6 +10,7 @@ There is a browser reader and a PocketBook edition for the Verse Pro Color.
 
 - Start by choosing the book language, English or German, and a level: B1, B2, C1, or C2. Nothing is preselected. The choice is remembered.
 - Open a DRM-free EPUB, or the sample story for the chosen language. The other sample stays hidden.
+- The last opened book can be reopened from the start screen, at the page where reading stopped.
 - The book is analysed once. The result stays cached until the book or the level changes.
 - Hard words and phrases are bold. The first time a word appears in a chapter, a Polish gloss appears beside the page. Later repeats in that chapter stay bold and are not glossed again.
 - If a page would show too many glosses, the rarest words are kept.
@@ -38,10 +39,10 @@ python3 scripts/build_standalone.py
 
 ## Sample books
 
-- [`samples/the-quiet-ledger.epub`](samples/the-quiet-ledger.epub) — English
-- [`samples/das-stille-konto.epub`](samples/das-stille-konto.epub) — German
+- [`samples/the-glass-key.epub`](samples/the-glass-key.epub) — English
+- [`samples/der-glaeserne-schluessel.epub`](samples/der-glaeserne-schluessel.epub) — German
 
-Both stories are original texts written for testing.
+Both stories are original showcase texts. At B1 the reader marks many useful words. At C2 only the rarest words stay marked. The same books are built into the PocketBook app.
 
 ## PocketBook
 
@@ -61,7 +62,7 @@ The splash matches the other Sableworks device apps: the Sableworks mark, then t
 
 1. Download the ZIP from the [latest release](https://github.com/Sableworks/beside-reader/releases/latest) and unzip it.
 2. Copy `beside.app` to `applications/` on device storage (`/mnt/ext1/applications/`).
-3. Copy the `beside-reader` folder to the root of the same storage (`/mnt/ext1/beside-reader/`). That folder must contain `en-pl.brl`, `de-pl.brl`, and the sample books.
+3. Copy the `beside-reader` folder to the root of the same storage (`/mnt/ext1/beside-reader/`). That folder must contain `en-pl.brl` and `de-pl.brl`. The showcase books are already inside the app.
 4. Disconnect USB. With PC Link still active, the app often cannot see files.
 5. Launch **Beside Reader** from the applications menu.
 
@@ -71,8 +72,6 @@ A ready-to-copy tree can be assembled as `pocketbook/dist/`:
 beside.app
 beside-reader/en-pl.brl
 beside-reader/de-pl.brl
-beside-reader/the-quiet-ledger.epub
-beside-reader/das-stille-konto.epub
 ```
 
 Language, level, type size, and the last reading position are saved in `/mnt/ext1/system/beside.ini`. Analysed books are cached under `/mnt/ext1/system/beside/`.
@@ -84,7 +83,9 @@ Language, level, type size, and the last reading position are saved in `/mnt/ext
 | Next / previous page | Tap the right or left third of the page, or **► / ◄** |
 | Gloss for a marked word | Tap the word |
 | Type size | **A−** / **A+** in the footer |
-| Library / start screen | **Back** |
+| Previous folder | **Wstecz**, or **Back** |
+| Leave the book | **Wstecz** in the reader footer, or **Back** |
+| Start screen | **Start** |
 | Exit | **Home** |
 
 ### Build from source
@@ -93,6 +94,8 @@ The Docker image `pb-rsvp-builder` already contains the PocketBook ARM toolchain
 
 ```bash
 python3 pocketbook/pack_lexicon.py
+python3 scripts/build_samples.py
+python3 pocketbook/embed_samples.py
 docker run --rm --platform linux/amd64 -v "$(pwd):/project" -w /project/pocketbook pb-rsvp-builder \
   -c 'mkdir -p build && cd build && cmake -DCMAKE_TOOLCHAIN_FILE=/SDK/share/cmake/arm_conf.cmake .. && cmake --build .'
 ```
@@ -121,6 +124,7 @@ The compact gloss files in [`data/`](data/) are built from the Sableworks Englis
 ```bash
 python3 scripts/build_data.py
 python3 scripts/build_samples.py
+python3 pocketbook/embed_samples.py
 python3 scripts/build_standalone.py
 ```
 

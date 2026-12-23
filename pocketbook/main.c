@@ -4,6 +4,7 @@
 #include "lexicon.h"
 #include "sable_mark.h"
 #include "app_logo.h"
+#include "sample_books.h"
 
 #include <dirent.h>
 #include <stdio.h>
@@ -22,8 +23,9 @@
 #define SPLASH_BRAND_MS 1400
 #define SPLASH_APP_MS 1600
 #define TOP_H 72
-#define FOOT_H 78
+#define FOOT_H 88
 #define MARGIN 18
+#define SAFE_TOP 56
 #define GLOSS_W_RATIO 30
 #define ANALYSIS_VERSION 2
 #define CACHE_DIR "/mnt/ext1/system/beside"
@@ -96,6 +98,7 @@ static struct {
   char last_book[768];
   int last_chapter;
   int last_page;
+  int lib_open_failed;
   ifont *font_ui;
   ifont *font_ui_b;
   ifont *font_read;
@@ -303,7 +306,7 @@ static void draw_splash(void) {
 static void splash_finish(void) {
   if (g.screen != SCR_SPLASH) return;
   ClearTimer(splash_timer);
-  SetPanelType(1);
+  SetPanelType(0);
   g.screen = SCR_START;
   draw_current();
 }
@@ -332,45 +335,85 @@ static int hit_button(int x, int y, int bx, int by, int bw, int bh) {
   return x >= bx && x < bx + bw && y >= by && y < by + bh;
 }
 
+static int ui_top(void) {
+  int ph = PanelHeight();
+  if (ph < SAFE_TOP) ph = SAFE_TOP;
+  return ph;
+}
+
+static int footer_y(void) {
+  return g.sh - FOOT_H;
+}
+
+static int cwd_is_root(void) {
+  return strcmp(g.cwd, "/mnt/ext1") == 0 || strcmp(g.cwd, "/") == 0;
+}
+
+static void library_parent(void) {
+  char *slash = strrchr(g.cwd, '/');
+  if (!slash || slash == g.cwd) {
+    safe_copy(g.cwd, sizeof(g.cwd), "/mnt/ext1");
+    return;
+  }
+  *slash = '\0';
+  if (g.cwd[0] == '\0') safe_copy(g.cwd, sizeof(g.cwd), "/mnt/ext1");
+}
+
+static const char *folder_label(void) {
+  if (cwd_is_root()) return "Pamięć czytnika";
+  const char *slash = strrchr(g.cwd, '/');
+  return (slash && slash[1]) ? slash + 1 : g.cwd;
+}
+
+static int sample_path(const char *path) {
+  return path && (strcmp(path, "sample:en") == 0 || strcmp(path, "sample:de") == 0);
+}
+
+static int book_available(const char *path) {
+  return sample_path(path) || file_exists(path);
+}
+
 static void draw_start(void) {
+  int top = ui_top();
   ClearScreen();
   FillArea(0, 0, g.sw, g.sh, WHITE);
   SetFont(g.font_small, DGRAY);
-  DrawString(MARGIN, 28, "SABLEWORKS");
+  DrawString(MARGIN, top + 8, "SABLEWORKS");
   SetFont(g.font_ui_b, BLACK);
-  DrawString(MARGIN, 64, APP_NAME);
+  DrawString(MARGIN, top + 44, APP_NAME);
   SetFont(g.font_ui, BLACK);
-  DrawTextRect(MARGIN, 120, g.sw - 2 * MARGIN, 80,
-               "Wybierz język książki i poziom. Trudniejsze słowa będą pogrubione, a polskie znaczenie pojawi się na marginesie.",
+  DrawTextRect(MARGIN, top + 100, g.sw - 2 * MARGIN, 80,
+               "Wybierz język książki i poziom. Przykład pokazuje oznaczenia dla wybranego poziomu.",
                ALIGN_LEFT);
 
   SetFont(g.font_small, DGRAY);
-  DrawString(MARGIN, 220, "Język książki");
+  DrawString(MARGIN, top + 200, "Język książki");
   int bw = (g.sw - 2 * MARGIN - 16) / 2;
-  draw_button(MARGIN, 252, bw, 64, "Angielski", strcmp(g.lang, "en") == 0);
-  draw_button(MARGIN + bw + 16, 252, bw, 64, "Niemiecki", strcmp(g.lang, "de") == 0);
+  draw_button(MARGIN, top + 232, bw, 64, "Angielski", strcmp(g.lang, "en") == 0);
+  draw_button(MARGIN + bw + 16, top + 232, bw, 64, "Niemiecki", strcmp(g.lang, "de") == 0);
 
   SetFont(g.font_small, DGRAY);
-  DrawString(MARGIN, 340, "Poziom");
+  DrawString(MARGIN, top + 320, "Poziom");
   int lw = (g.sw - 2 * MARGIN - 36) / 4;
   const char *levels[] = { "B1", "B2", "C1", "C2" };
   for (int i = 0; i < 4; i++) {
-    draw_button(MARGIN + i * (lw + 12), 372, lw, 64, levels[i], strcmp(g.level, levels[i]) == 0);
+    draw_button(MARGIN + i * (lw + 12), top + 352, lw, 64, levels[i], strcmp(g.level, levels[i]) == 0);
   }
 
   if (g.lang[0] && g.level[0]) {
-    draw_button(MARGIN, 470, g.sw - 2 * MARGIN, 68, "Otwórz bibliotekę", 1);
-    if (g.last_book[0] && file_exists(g.last_book)) {
-      draw_button(MARGIN, 552, g.sw - 2 * MARGIN, 68, "Wróć do ostatniej książki", 0);
+    draw_button(MARGIN, top + 450, g.sw - 2 * MARGIN, 68, "Otwórz przykład", 1);
+    draw_button(MARGIN, top + 532, g.sw - 2 * MARGIN, 68, "Otwórz bibliotekę", 0);
+    if (g.last_book[0] && book_available(g.last_book)) {
+      draw_button(MARGIN, top + 614, g.sw - 2 * MARGIN, 68, "Wróć do ostatniej książki", 0);
     }
   }
   if (g.status[0]) {
     SetFont(g.font_ui, DGRAY);
-    DrawTextRect(MARGIN, 640, g.sw - 2 * MARGIN, 80, g.status, ALIGN_LEFT);
+    DrawTextRect(MARGIN, top + 700, g.sw - 2 * MARGIN, 80, g.status, ALIGN_LEFT);
   } else if (!file_exists("/mnt/ext1/beside-reader/en-pl.brl") &&
              !file_exists("/mnt/ext1/applications/beside-reader/en-pl.brl")) {
     SetFont(g.font_small, DGRAY);
-    DrawTextRect(MARGIN, 640, g.sw - 2 * MARGIN, 80,
+    DrawTextRect(MARGIN, top + 700, g.sw - 2 * MARGIN, 80,
                  "Skopiuj katalog beside-reader na czytnik, obok aplikacji.", ALIGN_LEFT);
   }
   FullUpdate();
@@ -404,41 +447,66 @@ static int cmp_item(const void *a, const void *b) {
   return strcasecmp(ia->label, ib->label);
 }
 
+static int path_is_dir(const char *path) {
+  struct stat st;
+  memset(&st, 0, sizeof(st));
+  if (iv_stat(path, &st) == 0) return S_ISDIR(st.st_mode) ? 1 : 0;
+  memset(&st, 0, sizeof(st));
+  if (stat(path, &st) == 0) return S_ISDIR(st.st_mode) ? 1 : 0;
+  DIR *dir = iv_opendir(path);
+  if (dir) {
+    iv_closedir(dir);
+    return 1;
+  }
+  dir = opendir(path);
+  if (dir) {
+    closedir(dir);
+    return 1;
+  }
+  return 0;
+}
+
+static void clean_label(char *out, size_t cap, const char *name) {
+  size_t o = 0;
+  if (!cap) return;
+  out[0] = '\0';
+  if (!name) return;
+  for (const unsigned char *p = (const unsigned char *)name; *p && o + 1 < cap; p++) {
+    if (*p < 32) continue;
+    out[o++] = (char)*p;
+  }
+  out[o] = '\0';
+}
+
 static void scan_library(void) {
   free_items();
   g.item_scroll = 0;
-  char sample[800];
-  if (strcmp(g.lang, "de") == 0) {
-    snprintf(sample, sizeof(sample), "%s/das-stille-konto.epub", g.data_dir);
-    if (file_exists(sample)) add_item(3, "Przykład: Das stille Konto", sample);
-  } else {
-    snprintf(sample, sizeof(sample), "%s/the-quiet-ledger.epub", g.data_dir);
-    if (file_exists(sample)) add_item(3, "Przykład: The Quiet Ledger", sample);
-  }
-  if (strcmp(g.cwd, "/mnt/ext1") != 0) add_item(0, "..", "");
+  if (strcmp(g.lang, "de") == 0) add_item(3, "Przykład: Der gläserne Schlüssel", "sample:de");
+  else add_item(3, "Przykład: The Glass Key", "sample:en");
+  if (!cwd_is_root()) add_item(0, "Wstecz", "");
 
-  int used_iv = 0;
-  DIR *dir = opendir(g.cwd);
+  g.lib_open_failed = 0;
+  int used_iv = 1;
+  DIR *dir = iv_opendir(g.cwd);
   if (!dir) {
-    dir = iv_opendir(g.cwd);
-    if (dir) used_iv = 1;
+    dir = opendir(g.cwd);
+    used_iv = 0;
   }
+  if (!dir) g.lib_open_failed = 1;
   if (dir) {
     struct dirent *ent;
     while ((ent = used_iv ? iv_readdir(dir) : readdir(dir)) != NULL) {
-      if (ent->d_name[0] == '.') continue;
+      if (!ent->d_name[0] || ent->d_name[0] == '.') continue;
       char path[768];
+      char label[256];
       snprintf(path, sizeof(path), "%s/%s", g.cwd, ent->d_name);
-      struct stat st;
-      int is_dir = 0;
-      if (iv_stat(path, &st) == 0) is_dir = S_ISDIR(st.st_mode);
-      else if (stat(path, &st) == 0) is_dir = S_ISDIR(st.st_mode);
-      if (is_dir) {
-        if (strcasecmp(ent->d_name, "system") == 0 || strcasecmp(ent->d_name, "applications") == 0) continue;
-        add_item(1, ent->d_name, path);
-      } else if (ends_epub(ent->d_name)) {
-        add_item(2, ent->d_name, path);
+      clean_label(label, sizeof(label), ent->d_name);
+      if (ends_epub(ent->d_name)) {
+        add_item(2, label, path);
+        continue;
       }
+      if (strcasecmp(ent->d_name, "system") == 0 || strcasecmp(ent->d_name, "applications") == 0) continue;
+      if (path_is_dir(path)) add_item(1, label, path);
     }
     if (used_iv) iv_closedir(dir);
     else closedir(dir);
@@ -453,36 +521,65 @@ static void scan_library(void) {
   }
 }
 
+static int library_top(void) {
+  return ui_top() + 108;
+}
+
 static int library_rows(void) {
-  int rows = (g.sh - 100 - FOOT_H) / 64;
+  int rows = (footer_y() - library_top()) / 64;
   return rows < 1 ? 1 : rows;
 }
 
 static void draw_library(void) {
+  int top = ui_top();
   ClearScreen();
   FillArea(0, 0, g.sw, g.sh, WHITE);
   SetFont(g.font_ui_b, BLACK);
-  DrawString(MARGIN, 24, "Biblioteka");
+  DrawString(MARGIN, top + 8, "Biblioteka");
   SetFont(g.font_small, DGRAY);
-  DrawString(MARGIN, 64, g.cwd);
-  int top = 100;
+  DrawString(MARGIN, top + 48, folder_label());
+  int list_top = library_top();
   int row_h = 64;
   int rows = library_rows();
-  if (g.item_count == 0) {
-    SetFont(g.font_ui, DGRAY);
-    DrawTextRect(MARGIN, 140, g.sw - 2 * MARGIN, 80, "W tym katalogu nie ma plików EPUB.", ALIGN_LEFT);
+  int books = 0;
+  int folders = 0;
+  for (int i = 0; i < g.item_count; i++) {
+    if (g.items[i].kind == 2) books++;
+    if (g.items[i].kind == 1) folders++;
+  }
+  if (g.lib_open_failed) {
+    SetFont(g.font_small, DGRAY);
+    DrawTextRect(MARGIN, top + 68, g.sw - 2 * MARGIN, 36,
+                 "Nie można otworzyć folderu. Odłącz USB i spróbuj ponownie.",
+                 ALIGN_LEFT);
+  } else if (books == 0 && folders == 0) {
+    SetFont(g.font_small, DGRAY);
+    DrawTextRect(MARGIN, top + 68, g.sw - 2 * MARGIN, 36,
+                 "W tym folderze nie ma plików EPUB.",
+                 ALIGN_LEFT);
+  } else if (books == 0) {
+    SetFont(g.font_small, DGRAY);
+    DrawTextRect(MARGIN, top + 68, g.sw - 2 * MARGIN, 36,
+                 "Książki są w folderach poniżej.",
+                 ALIGN_LEFT);
   }
   for (int i = 0; i < rows; i++) {
     int idx = g.item_scroll + i;
     if (idx >= g.item_count) break;
-    int y = top + i * row_h;
+    int y = list_top + i * row_h;
     DrawLine(MARGIN, y + row_h - 1, g.sw - MARGIN, y + row_h - 1, LGRAY);
     SetFont(g.items[idx].kind == 3 ? g.font_ui_b : g.font_ui, BLACK);
-    DrawTextRect(MARGIN, y, g.sw - 2 * MARGIN, row_h, g.items[idx].label, ALIGN_LEFT | VALIGN_MIDDLE);
+    DrawTextRect(MARGIN, y, g.sw - 2 * MARGIN - (g.items[idx].kind == 1 ? 36 : 0), row_h,
+                 g.items[idx].label, ALIGN_LEFT | VALIGN_MIDDLE);
+    if (g.items[idx].kind == 1) {
+      DrawTextRect(g.sw - MARGIN - 36, y, 36, row_h, "›", ALIGN_CENTER | VALIGN_MIDDLE);
+    }
   }
-  draw_button(MARGIN, g.sh - FOOT_H + 8, 160, 56, "Start", 0);
-  if (g.item_scroll > 0) draw_button(g.sw - MARGIN - 280, g.sh - FOOT_H + 8, 130, 56, "Wyżej", 0);
-  if (g.item_scroll + rows < g.item_count) draw_button(g.sw - MARGIN - 140, g.sh - FOOT_H + 8, 140, 56, "Niżej", 0);
+  int fy = footer_y() + 12;
+  draw_button(MARGIN, fy, 150, 60, "Wstecz", 0);
+  draw_button(MARGIN + 162, fy, 150, 60, "Start", 0);
+  if (g.item_scroll > 0) draw_button(g.sw - MARGIN - 280, fy, 130, 60, "Wyżej", 0);
+  if (g.item_scroll + rows < g.item_count) draw_button(g.sw - MARGIN - 140, fy, 140, 60, "Niżej", 0);
   FullUpdate();
 }
 
@@ -536,7 +633,7 @@ static void paginate_chapter(void) {
   int content_bottom = g.sh - FOOT_H - MARGIN;
   int lh = line_height();
   int width = text_width();
-  int y = TOP_H + MARGIN;
+  int y = ui_top() + TOP_H + MARGIN;
   ensure_page_cap(1);
   if (!g.pages) return;
   g.pages[g.page_count++] = (PageStart){ 0, 0 };
@@ -560,7 +657,7 @@ static void paginate_chapter(void) {
       if (y + lh > content_bottom && !(g.pages[g.page_count - 1].block == b && g.pages[g.page_count - 1].piece == p)) {
         ensure_page_cap(g.page_count + 1);
         g.pages[g.page_count++] = (PageStart){ b, p };
-        y = TOP_H + MARGIN;
+        y = ui_top() + TOP_H + MARGIN;
         x = 0;
         glue = 0;
       }
@@ -592,19 +689,19 @@ static void draw_reader(void) {
   paginate_chapter();
   Chapter *ch = &g.book.chapters[g.chapter];
   SetFont(g.font_small, DGRAY);
-  DrawTextRect(MARGIN, 8, g.sw - 2 * MARGIN, 28, g.book.title, ALIGN_CENTER);
-  DrawTextRect(MARGIN, 36, g.sw - 2 * MARGIN, 28, ch->title, ALIGN_CENTER);
-  DrawLine(0, TOP_H - 2, g.sw, TOP_H - 2, BLACK);
+  DrawTextRect(MARGIN, ui_top() + 4, g.sw - 2 * MARGIN, 28, g.book.title, ALIGN_CENTER);
+  DrawTextRect(MARGIN, ui_top() + 32, g.sw - 2 * MARGIN, 28, ch->title, ALIGN_CENTER);
+  DrawLine(0, ui_top() + TOP_H - 2, g.sw, ui_top() + TOP_H - 2, BLACK);
 
   int gloss_w = g.sw * GLOSS_W_RATIO / 100;
   int text_x = MARGIN;
   int text_w = text_width();
   int gloss_x = g.sw - gloss_w - MARGIN;
-  DrawLine(gloss_x - MARGIN / 2, TOP_H, gloss_x - MARGIN / 2, g.sh - FOOT_H, LGRAY);
+  DrawLine(gloss_x - MARGIN / 2, ui_top() + TOP_H, gloss_x - MARGIN / 2, g.sh - FOOT_H, LGRAY);
 
   PageStart start = g.pages[g.page];
   PageStart end = (g.page + 1 < g.page_count) ? g.pages[g.page + 1] : (PageStart){ ch->count, 0 };
-  int y = TOP_H + MARGIN;
+  int y = ui_top() + TOP_H + MARGIN;
   int lh = line_height();
   free(g.hits);
   g.hits = NULL;
@@ -666,10 +763,10 @@ static void draw_reader(void) {
       }
     }
   }
-  int gloss_limit = (g.sh - TOP_H - FOOT_H - 2 * MARGIN) / 72;
+  int gloss_limit = (g.sh - ui_top() - TOP_H - FOOT_H - 2 * MARGIN) / 72;
   if (gloss_limit > 8) gloss_limit = 8;
   if (gloss_n > gloss_limit) gloss_n = gloss_limit;
-  int gy = TOP_H + MARGIN;
+  int gy = ui_top() + TOP_H + MARGIN;
   for (int i = 0; i < gloss_n; i++) {
     SetFont(g.font_small, BLACK);
     DrawTextRect(gloss_x, gy, gloss_w, 28, glosses[i].word, ALIGN_LEFT);
@@ -679,16 +776,19 @@ static void draw_reader(void) {
   }
   if (gloss_n == 0) {
     SetFont(g.font_small, DGRAY);
-    DrawTextRect(gloss_x, TOP_H + MARGIN, gloss_w, 80, "Na tej stronie nie ma nowych podpowiedzi.", ALIGN_LEFT);
+    DrawTextRect(gloss_x, ui_top() + TOP_H + MARGIN, gloss_w, 80, "Na tej stronie nie ma nowych podpowiedzi.", ALIGN_LEFT);
   }
 
   DrawLine(0, g.sh - FOOT_H, g.sw, g.sh - FOOT_H, BLACK);
   char label[96];
   snprintf(label, sizeof(label), "Dział %d/%d · %d/%d", g.chapter + 1, g.book.count, g.page + 1, g.page_count);
+  int fy = footer_y() + 12;
+  draw_button(MARGIN, fy, 130, 60, "Wstecz", 0);
+  draw_button(MARGIN + 142, fy, 120, 60, "Start", 0);
   SetFont(g.font_ui, BLACK);
-  DrawTextRect(0, g.sh - FOOT_H, g.sw, FOOT_H, label, ALIGN_CENTER | VALIGN_MIDDLE);
-  DrawTextRect(MARGIN, g.sh - FOOT_H, 160, FOOT_H, "A−", ALIGN_LEFT | VALIGN_MIDDLE);
-  DrawTextRect(g.sw - MARGIN - 160, g.sh - FOOT_H, 160, FOOT_H, "A+", ALIGN_RIGHT | VALIGN_MIDDLE);
+  DrawTextRect(MARGIN + 274, g.sh - FOOT_H, 70, FOOT_H, "A−", ALIGN_CENTER | VALIGN_MIDDLE);
+  DrawTextRect(MARGIN + 344, g.sh - FOOT_H, g.sw - 2 * MARGIN - 430, FOOT_H, label, ALIGN_CENTER | VALIGN_MIDDLE);
+  DrawTextRect(g.sw - MARGIN - 70, g.sh - FOOT_H, 70, FOOT_H, "A+", ALIGN_CENTER | VALIGN_MIDDLE);
   FullUpdate();
 }
 
@@ -975,10 +1075,22 @@ static int open_book_path(const char *path) {
     return 0;
   }
   size_t sz = 0;
-  unsigned char *buf = read_all(path, &sz);
+  unsigned char *buf = NULL;
+  int owned = 0;
+  if (strcmp(path, "sample:en") == 0) {
+    buf = (unsigned char *)SAMPLE_EN_EPUB;
+    sz = SAMPLE_EN_EPUB_len;
+  } else if (strcmp(path, "sample:de") == 0) {
+    buf = (unsigned char *)SAMPLE_DE_EPUB;
+    sz = SAMPLE_DE_EPUB_len;
+  } else {
+    buf = read_all(path, &sz);
+    owned = 1;
+  }
   if (!buf) {
     HideHourglass();
     safe_copy(g.status, sizeof(g.status), "Nie udało się odczytać książki.");
+    draw_current();
     return 0;
   }
   g.book_hash = fnv64(buf, sz);
@@ -987,12 +1099,12 @@ static int open_book_path(const char *path) {
   int remembered_page = g.last_page;
   safe_copy(remembered, sizeof(remembered), g.last_book);
   if (load_analysis()) {
-    free(buf);
+    if (owned) free(buf);
   } else {
     if (g.book_ready) book_free(&g.book);
     char err[160];
     int ok = epub_load_mem(buf, sz, &g.book, err, sizeof(err));
-    free(buf);
+    if (owned) free(buf);
     if (!ok) {
       HideHourglass();
       safe_copy(g.status, sizeof(g.status), err);
@@ -1120,7 +1232,14 @@ static int main_handler(int type, int par1, int par2) {
       else if (g.screen == SCR_READ) {
         g.screen = SCR_LIBRARY;
         scan_library();
-      } else if (g.screen == SCR_LIBRARY) g.screen = SCR_START;
+      } else if (g.screen == SCR_LIBRARY) {
+        if (!cwd_is_root()) {
+          library_parent();
+          scan_library();
+        } else {
+          g.screen = SCR_START;
+        }
+      }
       else CloseApp();
       draw_current();
       return 0;
@@ -1145,20 +1264,25 @@ static int main_handler(int type, int par1, int par2) {
   if (type != EVT_POINTERUP) return 0;
   int x = par1, y = par2;
   if (g.screen == SCR_START) {
+    int top = ui_top();
     int bw = (g.sw - 2 * MARGIN - 16) / 2;
-    if (hit_button(x, y, MARGIN, 252, bw, 64)) safe_copy(g.lang, sizeof(g.lang), "en");
-    else if (hit_button(x, y, MARGIN + bw + 16, 252, bw, 64)) safe_copy(g.lang, sizeof(g.lang), "de");
+    if (hit_button(x, y, MARGIN, top + 232, bw, 64)) safe_copy(g.lang, sizeof(g.lang), "en");
+    else if (hit_button(x, y, MARGIN + bw + 16, top + 232, bw, 64)) safe_copy(g.lang, sizeof(g.lang), "de");
     int lw = (g.sw - 2 * MARGIN - 36) / 4;
     const char *levels[] = { "B1", "B2", "C1", "C2" };
     for (int i = 0; i < 4; i++) {
-      if (hit_button(x, y, MARGIN + i * (lw + 12), 372, lw, 64)) safe_copy(g.level, sizeof(g.level), levels[i]);
+      if (hit_button(x, y, MARGIN + i * (lw + 12), top + 352, lw, 64)) safe_copy(g.level, sizeof(g.level), levels[i]);
     }
-    if (g.lang[0] && g.level[0] && hit_button(x, y, MARGIN, 470, g.sw - 2 * MARGIN, 68)) {
+    if (g.lang[0] && g.level[0] && hit_button(x, y, MARGIN, top + 450, g.sw - 2 * MARGIN, 68)) {
+      save_prefs();
+      open_book_path(strcmp(g.lang, "de") == 0 ? "sample:de" : "sample:en");
+      return 0;
+    } else if (g.lang[0] && g.level[0] && hit_button(x, y, MARGIN, top + 532, g.sw - 2 * MARGIN, 68)) {
       save_prefs();
       scan_library();
       g.screen = SCR_LIBRARY;
     } else if (g.lang[0] && g.level[0] && g.last_book[0] &&
-               hit_button(x, y, MARGIN, 552, g.sw - 2 * MARGIN, 68)) {
+               hit_button(x, y, MARGIN, top + 614, g.sw - 2 * MARGIN, 68)) {
       char remembered[768];
       safe_copy(remembered, sizeof(remembered), g.last_book);
       save_prefs();
@@ -1172,31 +1296,41 @@ static int main_handler(int type, int par1, int par2) {
     return 0;
   }
   if (g.screen == SCR_LIBRARY) {
-    if (hit_button(x, y, MARGIN, g.sh - FOOT_H + 8, 160, 56)) {
+    int fy = footer_y() + 12;
+    if (hit_button(x, y, MARGIN, fy, 150, 60)) {
+      if (!cwd_is_root()) {
+        library_parent();
+        scan_library();
+      } else {
+        g.screen = SCR_START;
+      }
+      draw_current();
+      return 0;
+    }
+    if (hit_button(x, y, MARGIN + 162, fy, 150, 60)) {
       g.screen = SCR_START;
       draw_current();
       return 0;
     }
     int rows = library_rows();
-    if (hit_button(x, y, g.sw - MARGIN - 280, g.sh - FOOT_H + 8, 130, 56) && g.item_scroll > 0) {
+    if (hit_button(x, y, g.sw - MARGIN - 280, fy, 130, 60) && g.item_scroll > 0) {
       g.item_scroll -= rows;
       if (g.item_scroll < 0) g.item_scroll = 0;
       draw_current();
       return 0;
     }
-    if (hit_button(x, y, g.sw - MARGIN - 140, g.sh - FOOT_H + 8, 140, 56) && g.item_scroll + rows < g.item_count) {
+    if (hit_button(x, y, g.sw - MARGIN - 140, fy, 140, 60) && g.item_scroll + rows < g.item_count) {
       g.item_scroll += rows;
       draw_current();
       return 0;
     }
-    int top = 100, row_h = 64;
+    int top = library_top(), row_h = 64;
     int row = (y - top) / row_h;
     int idx = g.item_scroll + row;
-    if (y >= top && y < g.sh - FOOT_H && idx >= 0 && idx < g.item_count) {
+    if (y >= top && y < footer_y() && idx >= 0 && idx < g.item_count) {
       BrowseItem *item = &g.items[idx];
       if (item->kind == 0) {
-        char *slash = strrchr(g.cwd, '/');
-        if (slash && slash != g.cwd) *slash = '\0';
+        library_parent();
         scan_library();
       } else if (item->kind == 1) {
         safe_copy(g.cwd, sizeof(g.cwd), item->path);
@@ -1216,8 +1350,20 @@ static int main_handler(int type, int par1, int par2) {
   }
   if (g.screen == SCR_READ) {
     if (y >= g.sh - FOOT_H) {
-      if (x < 180) change_font(-2);
-      else if (x > g.sw - 180) change_font(2);
+      int fy = footer_y() + 12;
+      if (hit_button(x, y, MARGIN, fy, 130, 60)) {
+        g.screen = SCR_LIBRARY;
+        scan_library();
+        draw_current();
+        return 0;
+      }
+      if (hit_button(x, y, MARGIN + 142, fy, 120, 60)) {
+        g.screen = SCR_START;
+        draw_current();
+        return 0;
+      }
+      if (hit_button(x, y, MARGIN + 274, g.sh - FOOT_H, 70, FOOT_H)) change_font(-2);
+      else if (hit_button(x, y, g.sw - MARGIN - 70, g.sh - FOOT_H, 70, FOOT_H)) change_font(2);
       return 0;
     }
     open_hit(x, y);
