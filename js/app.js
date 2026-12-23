@@ -1,6 +1,6 @@
-import { analyzeBook, pageGlosses, paginate } from "./analyze.js?v=13";
-import { parseEpub, sha256 } from "./epub.js?v=12";
-import { loadLexicon, lookup } from "./lexicon.js?v=12";
+import { analyzeBook, pageGlosses, paginate } from "./analyze.js?v=14";
+import { parseEpub, sha256 } from "./epub.js?v=13";
+import { loadLexicon, lookup } from "./lexicon.js?v=13";
 
 const splash = document.getElementById("splash");
 const app = document.getElementById("app");
@@ -50,23 +50,31 @@ function openDb() {
 }
 
 async function cacheGet(key) {
-  const db = await openDb();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction("analysis", "readonly");
-    const request = tx.objectStore("analysis").get(key);
-    request.onsuccess = () => resolve(request.result || null);
-    request.onerror = () => reject(request.error);
-  });
+  try {
+    const db = await openDb();
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction("analysis", "readonly");
+      const request = tx.objectStore("analysis").get(key);
+      request.onsuccess = () => resolve(request.result || null);
+      request.onerror = () => reject(request.error);
+    });
+  } catch {
+    return null;
+  }
 }
 
 async function cacheSet(key, value) {
-  const db = await openDb();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction("analysis", "readwrite");
-    tx.objectStore("analysis").put(value, key);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
+  try {
+    const db = await openDb();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction("analysis", "readwrite");
+      tx.objectStore("analysis").put(value, key);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch {
+    // The book can still be read if the browser blocks local storage.
+  }
 }
 
 function needsChoice() {
@@ -189,8 +197,20 @@ async function openBuffer(buffer, label) {
   setStatus(label || "");
 }
 
-async function openSample(path) {
-  const response = await fetch(path);
+function bytesFromBase64(text) {
+  const binary = atob(text);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+async function openSample(file) {
+  const packed = globalThis.BESIDE_SAMPLES?.[file];
+  if (packed) {
+    await openBuffer(bytesFromBase64(packed).buffer);
+    return;
+  }
+  const response = await fetch(`samples/${file}`);
   if (!response.ok) throw new Error("Nie udało się wczytać przykładu.");
   await openBuffer(await response.arrayBuffer());
 }
@@ -220,10 +240,10 @@ function bind() {
     }
   });
   document.getElementById("sample-en").addEventListener("click", () => {
-    openSample("samples/the-quiet-ledger.epub").catch((error) => setStatus(error.message));
+    openSample("the-quiet-ledger.epub").catch((error) => setStatus(error.message));
   });
   document.getElementById("sample-de").addEventListener("click", () => {
-    openSample("samples/das-stille-konto.epub").catch((error) => setStatus(error.message));
+    openSample("das-stille-konto.epub").catch((error) => setStatus(error.message));
   });
   document.getElementById("back-btn").addEventListener("click", () => {
     reader.classList.add("hidden");

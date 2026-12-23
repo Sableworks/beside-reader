@@ -1,4 +1,4 @@
-import { isHard, lookup } from "./lexicon.js?v=11";
+import { isHard, lookup } from "./lexicon.js?v=13";
 
 const TOKEN = /[\p{L}\p{M}]+(?:['’][\p{L}\p{M}]+)?|\d+|[^\s]/gu;
 const SEPARABLE = ["ab", "an", "auf", "aus", "bei", "ein", "mit", "nach", "vor", "zu", "zurück", "fest", "her", "hin"];

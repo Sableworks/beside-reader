@@ -28,13 +28,13 @@ There are no exercises, and the text is not simplified.
 
 ## Run it
 
-The reader loads dictionary files and sample books, so it needs a local server:
+Download [`beside-reader.html`](beside-reader.html) and open it in a browser. The file already contains the reader, both gloss dictionaries, and the sample books, so it opens from disk.
+
+To rebuild the single file after changing the reader or the gloss data:
 
 ```bash
-python3 -m http.server 8765
+python3 scripts/build_standalone.py
 ```
-
-Then open [http://127.0.0.1:8765](http://127.0.0.1:8765).
 
 ## Sample books
 
@@ -121,6 +121,7 @@ The compact gloss files in [`data/`](data/) are built from the Sableworks Englis
 ```bash
 python3 scripts/build_data.py
 python3 scripts/build_samples.py
+python3 scripts/build_standalone.py
 ```
 
 `scripts/build_data.py` expects those source files at `../Pocketbook dic/build/en-pl.txt` and `de-pl.txt`, and uses word frequency data from `wordfreq`.

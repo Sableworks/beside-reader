@@ -1,11 +1,28 @@
 const cache = new Map();
 
+function bytesFromBase64(text) {
+  const binary = atob(text);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+async function readPackedLexicon(lang) {
+  const packed = globalThis.BESIDE_PACKED?.[lang];
+  if (!packed) return null;
+  const stream = new Blob([bytesFromBase64(packed)]).stream().pipeThrough(new DecompressionStream("gzip"));
+  return JSON.parse(await new Response(stream).text());
+}
+
 export async function loadLexicon(lang) {
   if (cache.has(lang)) return cache.get(lang);
-  const file = lang === "de" ? "data/de-pl.json" : "data/en-pl.json";
-  const response = await fetch(file);
-  if (!response.ok) throw new Error("Nie udało się wczytać słownika.");
-  const data = await response.json();
+  let data = globalThis.BESIDE_LEXICON?.[lang] || (await readPackedLexicon(lang));
+  if (!data) {
+    const file = lang === "de" ? "data/de-pl.json" : "data/en-pl.json";
+    const response = await fetch(file);
+    if (!response.ok) throw new Error("Nie udało się wczytać słownika.");
+    data = await response.json();
+  }
   const phrases = Object.keys(data.phrases).sort((a, b) => b.length - a.length);
   const phrasesByFirst = new Map();
   for (const phrase of phrases) {
