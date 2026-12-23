@@ -47,16 +47,23 @@ Both stories are original texts written for testing.
 
 The device app is a native InkView program for the **PocketBook Verse Pro Color (B300)**. The on-device UI is in Polish. Other PocketBook models are untested.
 
+### Download
+
+**[Download the latest release](https://github.com/Sableworks/beside-reader/releases/latest)** — ZIP with `beside.app` and the `beside-reader` data folder, ready for the PocketBook. No build tools required.
+
+GitHub does not allow uploading a bare `.app` file, so the binary ships inside the ZIP.
+
 On the reader, hard words are bold. The first time a word appears in a chapter, a short Polish gloss sits in the right margin. Later repeats stay bold and are not glossed again. If a page would show too many glosses, the rarest words are kept. Tap a marked word to open the short gloss, plus a PocketBook dictionary entry when one is installed.
 
 The splash matches the other Sableworks device apps: the Sableworks mark, then the Beside Reader mark. Tap or press a key to skip it.
 
 ### Install on device
 
-1. Copy `beside.app` to `applications/` on device storage (`/mnt/ext1/applications/`).
-2. Copy the `beside-reader` folder to the root of the same storage (`/mnt/ext1/beside-reader/`). That folder must contain `en-pl.brl`, `de-pl.brl`, and the sample books.
-3. Disconnect USB. With PC Link still active, the app often cannot see files.
-4. Launch **Beside Reader** from the applications menu.
+1. Download the ZIP from the [latest release](https://github.com/Sableworks/beside-reader/releases/latest) and unzip it.
+2. Copy `beside.app` to `applications/` on device storage (`/mnt/ext1/applications/`).
+3. Copy the `beside-reader` folder to the root of the same storage (`/mnt/ext1/beside-reader/`). That folder must contain `en-pl.brl`, `de-pl.brl`, and the sample books.
+4. Disconnect USB. With PC Link still active, the app often cannot see files.
+5. Launch **Beside Reader** from the applications menu.
 
 A ready-to-copy tree can be assembled as `pocketbook/dist/`:
 
