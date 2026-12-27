@@ -170,9 +170,65 @@ static void collect_names(const Book *book, const char *lang, NameSet *set) {
   }
 }
 
-static int seen_has(char **seen, int count, const char *lemma) {
-  for (int i = 0; i < count; i++) if (strcmp(seen[i], lemma) == 0) return 1;
+typedef struct {
+  char **slots;
+  int cap;
+  int count;
+} SeenSet;
+
+static unsigned seen_hash(const char *text) {
+  unsigned hash = 2166136261u;
+  for (const unsigned char *p = (const unsigned char *)(text ? text : ""); *p; p++) {
+    hash ^= *p;
+    hash *= 16777619u;
+  }
+  return hash;
+}
+
+static int seen_grow(SeenSet *set) {
+  int next = set->cap ? set->cap * 2 : 64;
+  char **slots = (char **)calloc((size_t)next, sizeof(char *));
+  if (!slots) return 0;
+  for (int i = 0; i < set->cap; i++) {
+    if (!set->slots[i]) continue;
+    unsigned slot = seen_hash(set->slots[i]) & (unsigned)(next - 1);
+    while (slots[slot]) slot = (slot + 1) & (unsigned)(next - 1);
+    slots[slot] = set->slots[i];
+  }
+  free(set->slots);
+  set->slots = slots;
+  set->cap = next;
+  return 1;
+}
+
+static int seen_has(const SeenSet *set, const char *lemma) {
+  if (!set->cap || !lemma) return 0;
+  unsigned slot = seen_hash(lemma) & (unsigned)(set->cap - 1);
+  while (set->slots[slot]) {
+    if (strcmp(set->slots[slot], lemma) == 0) return 1;
+    slot = (slot + 1) & (unsigned)(set->cap - 1);
+  }
   return 0;
+}
+
+static void seen_add(SeenSet *set, const char *lemma) {
+  if (!lemma || !lemma[0]) return;
+  if (set->count * 2 >= set->cap && !seen_grow(set)) return;
+  unsigned slot = seen_hash(lemma) & (unsigned)(set->cap - 1);
+  while (set->slots[slot]) {
+    if (strcmp(set->slots[slot], lemma) == 0) return;
+    slot = (slot + 1) & (unsigned)(set->cap - 1);
+  }
+  set->slots[slot] = xstrdup(lemma);
+  if (set->slots[slot]) set->count++;
+}
+
+static void seen_free(SeenSet *set) {
+  for (int i = 0; i < set->cap; i++) free(set->slots[i]);
+  free(set->slots);
+  set->slots = NULL;
+  set->cap = 0;
+  set->count = 0;
 }
 
 static int german_separable(const Lexicon *lex, char **tokens, int count, int index, const LexEntry **entry_out, char *lemma, int lemma_cap) {
@@ -241,90 +297,118 @@ void book_free(Book *book) {
   memset(book, 0, sizeof(*book));
 }
 
-int analyze_book(Book *book, const Lexicon *lex, const char *lang, const char *level) {
-  NameSet names = {0};
-  collect_names(book, lang, &names);
-  for (int c = 0; c < book->count; c++) {
-    char **seen = NULL;
-    int seen_n = 0, seen_cap = 0;
-    for (int b = 0; b < book->chapters[c].count; b++) {
-      Block *block = &book->chapters[c].blocks[b];
-      const char *raw = (block->count > 0 && block->pieces) ? block->pieces[0].text : "";
-      int n = 0;
-      char **tokens = tokenize(raw, &n);
-      free(block->pieces[0].text);
-      free(block->pieces);
-      block->pieces = NULL;
-      block->count = 0;
-      if (!tokens) continue;
-      for (int i = 0; i < n; i++) {
-        int plen = 0;
-        const LexEntry *phrase = lexicon_phrase_at(lex, tokens, n, i, &plen);
-        if (phrase && lexicon_is_hard(phrase, level)) {
-          char surface[256];
-          surface[0] = '\0';
-          for (int k = 0; k < plen; k++) {
-            if (k) strncat(surface, " ", sizeof(surface) - strlen(surface) - 1);
-            strncat(surface, tokens[i + k], sizeof(surface) - strlen(surface) - 1);
-          }
-          int first = !seen_has(seen, seen_n, phrase->key);
-          if (first) {
-            if (seen_n >= seen_cap) {
-              seen_cap = seen_cap ? seen_cap * 2 : 32;
-              seen = (char **)realloc(seen, sizeof(char *) * (size_t)seen_cap);
-            }
-            if (seen) seen[seen_n++] = xstrdup(phrase->key);
-          }
-          push_piece(block, surface, 1, first, phrase->key, phrase->gloss, phrase->zipf);
-          i += plen - 1;
-          continue;
+struct AnalyzeState {
+  NameSet names;
+  char lang[4];
+};
+
+AnalyzeState *analyze_begin(Book *book, const char *lang) {
+  AnalyzeState *state;
+  if (!book) return NULL;
+  state = (AnalyzeState *)calloc(1, sizeof(AnalyzeState));
+  if (!state) return NULL;
+  snprintf(state->lang, sizeof(state->lang), "%s", lang ? lang : "en");
+  collect_names(book, state->lang, &state->names);
+  return state;
+}
+
+int analyze_chapter(Book *book, int chapter, AnalyzeState *state, const Lexicon *lex, const char *lang, const char *level) {
+  SeenSet seen = {0};
+  Chapter *ch;
+  if (!book || !state || !lex || chapter < 0 || chapter >= book->count) return 0;
+  ch = &book->chapters[chapter];
+  if (ch->ready) return 1;
+  for (int b = 0; b < ch->count; b++) {
+    Block *block = &ch->blocks[b];
+    const char *raw = (block->count > 0 && block->pieces) ? block->pieces[0].text : "";
+    int n = 0;
+    char **tokens = tokenize(raw, &n);
+    if (block->count > 0 && block->pieces) free(block->pieces[0].text);
+    free(block->pieces);
+    block->pieces = NULL;
+    block->count = 0;
+    if (!tokens) continue;
+    for (int i = 0; i < n; i++) {
+      int plen = 0;
+      const LexEntry *phrase = lexicon_phrase_at(lex, tokens, n, i, &plen);
+      if (phrase && lexicon_is_hard(phrase, level)) {
+        char surface[256];
+        surface[0] = '\0';
+        for (int k = 0; k < plen; k++) {
+          if (k) strncat(surface, " ", sizeof(surface) - strlen(surface) - 1);
+          strncat(surface, tokens[i + k], sizeof(surface) - strlen(surface) - 1);
         }
-        char bare[96];
-        bare_name(tokens[i], bare, sizeof(bare));
-        if (name_has(&names, bare) || name_has(&names, tokens[i])) {
-          push_piece(block, tokens[i], 0, 0, NULL, NULL, 0);
-          continue;
-        }
-        if (strcmp(lang, "de") == 0 && i > 0 && starts_upper_name(tokens[i]) && starts_upper_name(tokens[i - 1])) {
-          push_piece(block, tokens[i], 0, 0, NULL, NULL, 0);
-          continue;
-        }
-        char lemma[128];
-        const LexEntry *entry = lexicon_lookup(lex, tokens[i], lemma, sizeof(lemma));
-        if (entry && name_gloss(entry->gloss)) {
-          push_piece(block, tokens[i], 0, 0, NULL, NULL, 0);
-          continue;
-        }
-        if (strcmp(lang, "de") == 0) {
-          const LexEntry *sep = NULL;
-          char sep_lemma[128];
-          if (german_separable(lex, tokens, n, i, &sep, sep_lemma, sizeof(sep_lemma)) &&
-              lexicon_is_hard(sep, level)) {
-            entry = sep;
-            snprintf(lemma, sizeof(lemma), "%s", sep_lemma);
-          }
-        }
-        int letter = tokens[i][0] && ((unsigned char)tokens[i][0] >= 0x80 || isalpha((unsigned char)tokens[i][0]));
-        if (entry && letter && lexicon_is_hard(entry, level)) {
-          int first = !seen_has(seen, seen_n, lemma);
-          if (first) {
-            if (seen_n >= seen_cap) {
-              seen_cap = seen_cap ? seen_cap * 2 : 32;
-              seen = (char **)realloc(seen, sizeof(char *) * (size_t)seen_cap);
-            }
-            if (seen) seen[seen_n++] = xstrdup(lemma);
-          }
-          push_piece(block, tokens[i], 1, first, lemma, entry->gloss, entry->zipf);
-        } else {
-          push_piece(block, tokens[i], 0, 0, NULL, NULL, 0);
+        int first = !seen_has(&seen, phrase->key);
+        if (first) seen_add(&seen, phrase->key);
+        push_piece(block, surface, 1, first, phrase->key, phrase->gloss, phrase->zipf);
+        i += plen - 1;
+        continue;
+      }
+      char bare[96];
+      bare_name(tokens[i], bare, sizeof(bare));
+      if (name_has(&state->names, bare) || name_has(&state->names, tokens[i])) {
+        push_piece(block, tokens[i], 0, 0, NULL, NULL, 0);
+        continue;
+      }
+      if (strcmp(lang, "de") == 0 && i > 0 && starts_upper_name(tokens[i]) && starts_upper_name(tokens[i - 1])) {
+        push_piece(block, tokens[i], 0, 0, NULL, NULL, 0);
+        continue;
+      }
+      char lemma[128];
+      const LexEntry *entry = lexicon_lookup(lex, tokens[i], lemma, sizeof(lemma));
+      if (entry && name_gloss(entry->gloss)) {
+        push_piece(block, tokens[i], 0, 0, NULL, NULL, 0);
+        continue;
+      }
+      if (strcmp(lang, "de") == 0) {
+        const LexEntry *sep = NULL;
+        char sep_lemma[128];
+        if (german_separable(lex, tokens, n, i, &sep, sep_lemma, sizeof(sep_lemma)) &&
+            lexicon_is_hard(sep, level)) {
+          entry = sep;
+          snprintf(lemma, sizeof(lemma), "%s", sep_lemma);
         }
       }
-      free_tokens(tokens, n);
+      int letter = tokens[i][0] && ((unsigned char)tokens[i][0] >= 0x80 || isalpha((unsigned char)tokens[i][0]));
+      if (entry && letter && lexicon_is_hard(entry, level)) {
+        int first = !seen_has(&seen, lemma);
+        if (first) seen_add(&seen, lemma);
+        push_piece(block, tokens[i], 1, first, lemma, entry->gloss, entry->zipf);
+      } else {
+        push_piece(block, tokens[i], 0, 0, NULL, NULL, 0);
+      }
     }
-    for (int i = 0; i < seen_n; i++) free(seen[i]);
-    free(seen);
+    free_tokens(tokens, n);
   }
-  for (int i = 0; i < names.count; i++) free(names.items[i]);
-  free(names.items);
+  seen_free(&seen);
+  ch->ready = 1;
+  return 1;
+}
+
+void analyze_end(AnalyzeState *state) {
+  if (!state) return;
+  for (int i = 0; i < state->names.count; i++) free(state->names.items[i]);
+  free(state->names.items);
+  free(state);
+}
+
+int book_fully_analyzed(const Book *book) {
+  if (!book || book->count <= 0) return 0;
+  for (int c = 0; c < book->count; c++) {
+    if (!book->chapters[c].ready) return 0;
+  }
+  return 1;
+}
+
+int analyze_book(Book *book, const Lexicon *lex, const char *lang, const char *level) {
+  AnalyzeState *state = analyze_begin(book, lang);
+  if (!state) return 0;
+  for (int c = 0; c < book->count; c++) {
+    if (!analyze_chapter(book, c, state, lex, lang, level)) {
+      analyze_end(state);
+      return 0;
+    }
+  }
+  analyze_end(state);
   return 1;
 }

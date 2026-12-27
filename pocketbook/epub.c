@@ -50,7 +50,31 @@ static void dirname_copy(const char *path, char *out, size_t cap) {
   else out[0] = '\0';
 }
 
-static void resolve_href(const char *base, const char *href, char *out, size_t cap) {
+static int hex_value(char c) {
+  if (c >= '0' && c <= '9') return c - '0';
+  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+  if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+  return -1;
+}
+
+/* EPUB hrefs percent-encode spaces and non-ASCII names. ZIP entries use the decoded path. */
+static void percent_decode(char *text) {
+  char *read = text;
+  char *write = text;
+  if (!text) return;
+  while (*read) {
+    int hi, lo;
+    if (read[0] == '%' && (hi = hex_value(read[1])) >= 0 && (lo = hex_value(read[2])) >= 0) {
+      *write++ = (char)((hi << 4) | lo);
+      read += 3;
+    } else {
+      *write++ = *read++;
+    }
+  }
+  *write = '\0';
+}
+
+static void resolve_href(const char *base, const char *href, char *out, size_t cap, int decode) {
   char joined[1024];
   const char *hash = href ? strchr(href, '#') : NULL;
   size_t hlen = href ? (hash ? (size_t)(hash - href) : strlen(href)) : 0;
@@ -58,6 +82,7 @@ static void resolve_href(const char *base, const char *href, char *out, size_t c
   if (hlen >= sizeof(clean)) hlen = sizeof(clean) - 1;
   memcpy(clean, href ? href : "", hlen);
   clean[hlen] = '\0';
+  if (decode) percent_decode(clean);
   if (clean[0] == '/') snprintf(joined, sizeof(joined), "%s", clean + 1);
   else if (base && base[0]) snprintf(joined, sizeof(joined), "%s/%s", base, clean);
   else snprintf(joined, sizeof(joined), "%s", clean);
@@ -285,13 +310,20 @@ static int epub_load_zip(zip_t *za, Book *book, char *err, int err_cap) {
     set_err(err, err_cap, "Nie znaleziono zawartości książki.");
     return 0;
   }
-  char opf_path[512], opf_dir[512];
-  snprintf(opf_path, sizeof(opf_path), "%s", (const char *)opf);
+  char opf_path[512], opf_raw[512], opf_dir[512];
+  snprintf(opf_raw, sizeof(opf_raw), "%s", (const char *)opf);
+  snprintf(opf_path, sizeof(opf_path), "%s", opf_raw);
   xmlFree(opf);
+  percent_decode(opf_path);
   dirname_copy(opf_path, opf_dir, sizeof(opf_dir));
 
   size_t osz = 0;
   char *opf_xml = zip_read(za, opf_path, &osz);
+  if (!opf_xml && strcmp(opf_raw, opf_path) != 0) {
+    snprintf(opf_path, sizeof(opf_path), "%s", opf_raw);
+    dirname_copy(opf_path, opf_dir, sizeof(opf_dir));
+    opf_xml = zip_read(za, opf_path, &osz);
+  }
   if (!opf_xml) {
     set_err(err, err_cap, "Nie znaleziono pliku OPF.");
     return 0;
@@ -313,18 +345,35 @@ static int epub_load_zip(zip_t *za, Book *book, char *err, int err_cap) {
   }
   if (!book->title) book->title = xstrdup("Bez tytułu");
 
-  typedef struct { char id[128]; char href[512]; } Item;
-  Item *items = (Item *)calloc(512, sizeof(Item));
+  typedef struct { char id[128]; char href[512]; char raw[512]; } Item;
+  int item_cap = 64;
+  Item *items = (Item *)calloc((size_t)item_cap, sizeof(Item));
   int item_n = 0;
+  if (!items) {
+    xmlFreeDoc(odoc);
+    set_err(err, err_cap, "Brak pamięci.");
+    return 0;
+  }
   xmlNode *manifest = find_child(oroot, "manifest");
   for (xmlNode *cur = manifest ? manifest->children : NULL; cur; cur = cur->next) {
     if (cur->type != XML_ELEMENT_NODE || xmlStrcasecmp(cur->name, (const xmlChar *)"item") != 0) continue;
-    if (item_n >= 512) break;
     xmlChar *id = xmlGetProp(cur, (const xmlChar *)"id");
     xmlChar *href = xmlGetProp(cur, (const xmlChar *)"href");
     if (id && href) {
+      if (item_n >= item_cap) {
+        int next = item_cap * 2;
+        Item *grown = (Item *)realloc(items, sizeof(Item) * (size_t)next);
+        if (!grown) {
+          xmlFree(id);
+          xmlFree(href);
+          break;
+        }
+        items = grown;
+        item_cap = next;
+      }
       snprintf(items[item_n].id, sizeof(items[item_n].id), "%s", (const char *)id);
-      resolve_href(opf_dir, (const char *)href, items[item_n].href, sizeof(items[item_n].href));
+      resolve_href(opf_dir, (const char *)href, items[item_n].href, sizeof(items[item_n].href), 1);
+      resolve_href(opf_dir, (const char *)href, items[item_n].raw, sizeof(items[item_n].raw), 0);
       item_n++;
     }
     if (id) xmlFree(id);
@@ -337,14 +386,23 @@ static int epub_load_zip(zip_t *za, Book *book, char *err, int err_cap) {
     xmlChar *idref = xmlGetProp(cur, (const xmlChar *)"idref");
     if (!idref) continue;
     const char *href = NULL;
+    const char *raw = NULL;
     for (int i = 0; i < item_n; i++) {
-      if (strcmp(items[i].id, (const char *)idref) == 0) href = items[i].href;
+      if (strcmp(items[i].id, (const char *)idref) == 0) {
+        href = items[i].href;
+        raw = items[i].raw;
+      }
     }
     xmlFree(idref);
     if (!href) continue;
     Chapter chapter;
     memset(&chapter, 0, sizeof(chapter));
-    if (!load_chapter(za, href, &chapter)) continue;
+    if (!load_chapter(za, href, &chapter) && raw && strcmp(raw, href) != 0) {
+      memset(&chapter, 0, sizeof(chapter));
+      if (!load_chapter(za, raw, &chapter)) continue;
+    } else if (chapter.count == 0) {
+      continue;
+    }
     if (!chapter.title) {
       char label[32];
       snprintf(label, sizeof(label), "Dział %d", book->count + 1);

@@ -63,8 +63,9 @@ The splash matches the other Sableworks device apps: the Sableworks mark, then t
 1. Download the ZIP from the [latest release](https://github.com/Sableworks/beside-reader/releases/latest) and unzip it.
 2. Copy `beside.app` to `applications/` on device storage (`/mnt/ext1/applications/`).
 3. Copy the `beside-reader` folder to the root of the same storage (`/mnt/ext1/beside-reader/`). That folder must contain `en-pl.brl` and `de-pl.brl`. The showcase books are already inside the app.
-4. Disconnect USB. With PC Link still active, the app often cannot see files.
-5. Launch **Beside Reader** from the applications menu.
+4. On macOS, copy with `cp -X` and then delete any `._beside.app` or `._beside-reader` files. Those AppleDouble files show up in the launcher as broken apps and return to the home screen. `pocketbook/install_device.sh` does this copy when the reader is mounted at `/Volumes/PB634K3`.
+5. Disconnect USB. With PC Link still active, the app often cannot see files.
+6. Launch **Beside Reader** from the applications menu.
 
 A ready-to-copy tree can be assembled as `pocketbook/dist/`:
 

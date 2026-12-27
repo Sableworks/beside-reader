@@ -1,60 +1,17 @@
-#include "inkview.h"
-#include "analyze.h"
+#include "app.h"
 #include "epub.h"
-#include "lexicon.h"
 #include "sable_mark.h"
 #include "app_logo.h"
 #include "sample_books.h"
 
-#include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
-#include <sys/stat.h>
 
 #ifndef KEY_HOME
 #define KEY_HOME 0x1a
 #endif
-
-#define APP_NAME "Beside Reader"
-#define COL_SPLASH 0xE7DFD0
-#define SPLASH_TIMER "beside_splash"
-#define SPLASH_BRAND_MS 1400
-#define SPLASH_APP_MS 1600
-#define TOP_H 72
-#define FOOT_H 88
-#define MARGIN 18
-#define SAFE_TOP 56
-#define GLOSS_W_RATIO 30
-#define ANALYSIS_VERSION 2
-#define CACHE_DIR "/mnt/ext1/system/beside"
-#define PREFS_PATH "/mnt/ext1/system/beside.ini"
-
-enum {
-  SCR_SPLASH = 0,
-  SCR_START,
-  SCR_LIBRARY,
-  SCR_READ,
-  SCR_DICT
-};
-
-typedef struct {
-  int x, y, w, h;
-  int piece_block;
-  int piece_index;
-} Hit;
-
-typedef struct {
-  int block;
-  int piece;
-} PageStart;
-
-typedef struct {
-  int kind; /* 0 parent, 1 dir, 2 epub, 3 sample */
-  char label[256];
-  char path[768];
-} BrowseItem;
 
 static struct {
   unsigned short width, height, depth, scanline;
@@ -66,208 +23,10 @@ static struct {
   unsigned char data[APP_LOGO_HEIGHT * APP_LOGO_SCANLINE];
 } app_logo;
 
-static struct {
-  int sw, sh;
-  int screen;
-  int splash_phase;
-  int font_px;
-  char lang[4];
-  char level[4];
-  char status[160];
-  char data_dir[512];
-  Lexicon lex;
-  int lex_ready;
-  char lex_lang[4];
-  Book book;
-  int book_ready;
-  char book_path[768];
-  unsigned long long book_hash;
-  int chapter;
-  int page;
-  int page_count;
-  PageStart *pages;
-  Hit *hits;
-  int hit_count;
-  char dict_word[128];
-  char dict_body[768];
-  int dict_open;
-  BrowseItem *items;
-  int item_count;
-  int item_scroll;
-  char cwd[768];
-  char last_book[768];
-  int last_chapter;
-  int last_page;
-  int lib_open_failed;
-  ifont *font_ui;
-  ifont *font_ui_b;
-  ifont *font_read;
-  ifont *font_read_b;
-  ifont *font_small;
-  ifont *font_credit;
-} g;
+App g;
 
 static void draw_current(void);
 static void splash_timer(void);
-
-static void safe_copy(char *dst, size_t cap, const char *src) {
-  if (!dst || cap == 0) return;
-  snprintf(dst, cap, "%s", src ? src : "");
-}
-
-static int file_exists(const char *path) {
-  struct stat st;
-  if (iv_stat(path, &st) == 0) return 1;
-  return stat(path, &st) == 0;
-}
-
-static void close_file(FILE *f, int iv) {
-  if (!f) return;
-  if (iv) iv_fclose(f);
-  else fclose(f);
-}
-
-static unsigned char *read_all(const char *path, size_t *out_size) {
-  if (out_size) *out_size = 0;
-  FILE *f = iv_fopen(path, "rb");
-  int iv = 1;
-  if (!f) {
-    f = fopen(path, "rb");
-    iv = 0;
-  }
-  if (!f) return NULL;
-  size_t sz = 0;
-  struct stat st;
-  if (iv_stat(path, &st) == 0 && st.st_size > 0) sz = (size_t)st.st_size;
-  else if (stat(path, &st) == 0 && st.st_size > 0) sz = (size_t)st.st_size;
-  if (sz == 0 || sz > 40 * 1024 * 1024) {
-    close_file(f, iv);
-    return NULL;
-  }
-  unsigned char *buf = (unsigned char *)malloc(sz);
-  if (!buf) {
-    close_file(f, iv);
-    return NULL;
-  }
-  size_t got = 0;
-  while (got < sz) {
-    int n = iv ? iv_fread(buf + got, 1, (int)(sz - got), f) : (int)fread(buf + got, 1, sz - got, f);
-    if (n <= 0) break;
-    got += (size_t)n;
-  }
-  close_file(f, iv);
-  if (got == 0) {
-    free(buf);
-    return NULL;
-  }
-  if (out_size) *out_size = got;
-  return buf;
-}
-
-static unsigned long long fnv64(const unsigned char *data, size_t size) {
-  unsigned long long hash = 1469598103934665603ULL;
-  for (size_t i = 0; i < size; i++) {
-    hash ^= data[i];
-    hash *= 1099511628211ULL;
-  }
-  return hash;
-}
-
-static void find_data_dir(void) {
-  const char *candidates[] = {
-    "/mnt/ext1/beside-reader",
-    "/mnt/ext1/applications/beside-reader",
-    "beside-reader",
-    "."
-  };
-  for (int i = 0; i < 4; i++) {
-    char probe[640];
-    snprintf(probe, sizeof(probe), "%s/en-pl.brl", candidates[i]);
-    if (file_exists(probe)) {
-      safe_copy(g.data_dir, sizeof(g.data_dir), candidates[i]);
-      return;
-    }
-  }
-  safe_copy(g.data_dir, sizeof(g.data_dir), "/mnt/ext1/beside-reader");
-}
-
-static void save_prefs(void) {
-  FILE *f = iv_fopen(PREFS_PATH, "w");
-  int iv = 1;
-  if (!f) {
-    f = fopen(PREFS_PATH, "w");
-    iv = 0;
-  }
-  if (!f) return;
-  char buf[1024];
-  int n = snprintf(buf, sizeof(buf),
-                   "lang=%s\nlevel=%s\nfont=%d\nbook=%s\nchapter=%d\npage=%d\n",
-                   g.lang, g.level, g.font_px,
-                   g.book_ready ? g.book_path : g.last_book,
-                   g.book_ready ? g.chapter : g.last_chapter,
-                   g.book_ready ? g.page : g.last_page);
-  if (n > 0) {
-    if (iv) iv_fwrite(buf, 1, n, f);
-    else fwrite(buf, 1, (size_t)n, f);
-  }
-  close_file(f, iv);
-}
-
-static void load_prefs(void) {
-  FILE *f = iv_fopen(PREFS_PATH, "r");
-  int iv = 1;
-  if (!f) {
-    f = fopen(PREFS_PATH, "r");
-    iv = 0;
-  }
-  if (!f) return;
-  char line[800];
-  while ((iv ? iv_fgets(line, sizeof(line), f) : fgets(line, sizeof(line), f)) != NULL) {
-    if (strncmp(line, "lang=", 5) == 0) {
-      safe_copy(g.lang, sizeof(g.lang), line + 5);
-      g.lang[strcspn(g.lang, "\r\n")] = '\0';
-    } else if (strncmp(line, "level=", 6) == 0) {
-      safe_copy(g.level, sizeof(g.level), line + 6);
-      g.level[strcspn(g.level, "\r\n")] = '\0';
-    } else if (strncmp(line, "font=", 5) == 0) {
-      int px = atoi(line + 5);
-      if (px >= 22 && px <= 40) g.font_px = px;
-    } else if (strncmp(line, "book=", 5) == 0) {
-      safe_copy(g.last_book, sizeof(g.last_book), line + 5);
-      g.last_book[strcspn(g.last_book, "\r\n")] = '\0';
-    } else if (strncmp(line, "chapter=", 8) == 0) {
-      g.last_chapter = atoi(line + 8);
-    } else if (strncmp(line, "page=", 5) == 0) {
-      g.last_page = atoi(line + 5);
-    }
-  }
-  close_file(f, iv);
-}
-
-static int ensure_lexicon(void) {
-  if (g.lex_ready && strcmp(g.lex_lang, g.lang) == 0) return 1;
-  if (g.lex_ready) {
-    lexicon_free(&g.lex);
-    g.lex_ready = 0;
-  }
-  char path[640];
-  snprintf(path, sizeof(path), "%s/%s-pl.brl", g.data_dir, strcmp(g.lang, "de") == 0 ? "de" : "en");
-  size_t sz = 0;
-  unsigned char *buf = read_all(path, &sz);
-  if (!buf) {
-    safe_copy(g.status, sizeof(g.status), "Brak słownika. Skopiuj katalog beside-reader.");
-    return 0;
-  }
-  int ok = lexicon_load_mem(&g.lex, buf, sz);
-  free(buf);
-  if (!ok) {
-    safe_copy(g.status, sizeof(g.status), "Nie udało się wczytać słownika.");
-    return 0;
-  }
-  g.lex_ready = 1;
-  safe_copy(g.lex_lang, sizeof(g.lex_lang), g.lang);
-  return 1;
-}
 
 static void init_splash_logos(void) {
   sable_mark.width = SABLE_MARK_W;
@@ -324,53 +83,25 @@ static void splash_advance(void) {
 
 static void splash_timer(void) { splash_advance(); }
 
-static void draw_button(int x, int y, int w, int h, const char *label, int selected) {
+void draw_button(int x, int y, int w, int h, const char *label, int selected) {
   FillArea(x, y, w, h, selected ? BLACK : WHITE);
   DrawRect(x, y, w, h, BLACK);
   SetFont(g.font_ui, selected ? WHITE : BLACK);
   DrawTextRect(x, y, w, h, label, ALIGN_CENTER | VALIGN_MIDDLE);
 }
 
-static int hit_button(int x, int y, int bx, int by, int bw, int bh) {
+int hit_button(int x, int y, int bx, int by, int bw, int bh) {
   return x >= bx && x < bx + bw && y >= by && y < by + bh;
 }
 
-static int ui_top(void) {
+int ui_top(void) {
   int ph = PanelHeight();
   if (ph < SAFE_TOP) ph = SAFE_TOP;
   return ph;
 }
 
-static int footer_y(void) {
+int footer_y(void) {
   return g.sh - FOOT_H;
-}
-
-static int cwd_is_root(void) {
-  return strcmp(g.cwd, "/mnt/ext1") == 0 || strcmp(g.cwd, "/") == 0;
-}
-
-static void library_parent(void) {
-  char *slash = strrchr(g.cwd, '/');
-  if (!slash || slash == g.cwd) {
-    safe_copy(g.cwd, sizeof(g.cwd), "/mnt/ext1");
-    return;
-  }
-  *slash = '\0';
-  if (g.cwd[0] == '\0') safe_copy(g.cwd, sizeof(g.cwd), "/mnt/ext1");
-}
-
-static const char *folder_label(void) {
-  if (cwd_is_root()) return "Pamięć czytnika";
-  const char *slash = strrchr(g.cwd, '/');
-  return (slash && slash[1]) ? slash + 1 : g.cwd;
-}
-
-static int sample_path(const char *path) {
-  return path && (strcmp(path, "sample:en") == 0 || strcmp(path, "sample:de") == 0);
-}
-
-static int book_available(const char *path) {
-  return sample_path(path) || file_exists(path);
 }
 
 static void draw_start(void) {
@@ -419,108 +150,6 @@ static void draw_start(void) {
   FullUpdate();
 }
 
-static void free_items(void) {
-  free(g.items);
-  g.items = NULL;
-  g.item_count = 0;
-}
-
-static void add_item(int kind, const char *label, const char *path) {
-  BrowseItem *grown = (BrowseItem *)realloc(g.items, sizeof(BrowseItem) * (size_t)(g.item_count + 1));
-  if (!grown) return;
-  g.items = grown;
-  g.items[g.item_count].kind = kind;
-  safe_copy(g.items[g.item_count].label, sizeof(g.items[g.item_count].label), label);
-  safe_copy(g.items[g.item_count].path, sizeof(g.items[g.item_count].path), path);
-  g.item_count++;
-}
-
-static int ends_epub(const char *name) {
-  size_t n = strlen(name);
-  return n > 5 && strcasecmp(name + n - 5, ".epub") == 0;
-}
-
-static int cmp_item(const void *a, const void *b) {
-  const BrowseItem *ia = (const BrowseItem *)a;
-  const BrowseItem *ib = (const BrowseItem *)b;
-  if (ia->kind != ib->kind) return ia->kind - ib->kind;
-  return strcasecmp(ia->label, ib->label);
-}
-
-static int path_is_dir(const char *path) {
-  struct stat st;
-  memset(&st, 0, sizeof(st));
-  if (iv_stat(path, &st) == 0) return S_ISDIR(st.st_mode) ? 1 : 0;
-  memset(&st, 0, sizeof(st));
-  if (stat(path, &st) == 0) return S_ISDIR(st.st_mode) ? 1 : 0;
-  DIR *dir = iv_opendir(path);
-  if (dir) {
-    iv_closedir(dir);
-    return 1;
-  }
-  dir = opendir(path);
-  if (dir) {
-    closedir(dir);
-    return 1;
-  }
-  return 0;
-}
-
-static void clean_label(char *out, size_t cap, const char *name) {
-  size_t o = 0;
-  if (!cap) return;
-  out[0] = '\0';
-  if (!name) return;
-  for (const unsigned char *p = (const unsigned char *)name; *p && o + 1 < cap; p++) {
-    if (*p < 32) continue;
-    out[o++] = (char)*p;
-  }
-  out[o] = '\0';
-}
-
-static void scan_library(void) {
-  free_items();
-  g.item_scroll = 0;
-  if (strcmp(g.lang, "de") == 0) add_item(3, "Przykład: Der gläserne Schlüssel", "sample:de");
-  else add_item(3, "Przykład: The Glass Key", "sample:en");
-  if (!cwd_is_root()) add_item(0, "Wstecz", "");
-
-  g.lib_open_failed = 0;
-  int used_iv = 1;
-  DIR *dir = iv_opendir(g.cwd);
-  if (!dir) {
-    dir = opendir(g.cwd);
-    used_iv = 0;
-  }
-  if (!dir) g.lib_open_failed = 1;
-  if (dir) {
-    struct dirent *ent;
-    while ((ent = used_iv ? iv_readdir(dir) : readdir(dir)) != NULL) {
-      if (!ent->d_name[0] || ent->d_name[0] == '.') continue;
-      char path[768];
-      char label[256];
-      snprintf(path, sizeof(path), "%s/%s", g.cwd, ent->d_name);
-      clean_label(label, sizeof(label), ent->d_name);
-      if (ends_epub(ent->d_name)) {
-        add_item(2, label, path);
-        continue;
-      }
-      if (strcasecmp(ent->d_name, "system") == 0 || strcasecmp(ent->d_name, "applications") == 0) continue;
-      if (path_is_dir(path)) add_item(1, label, path);
-    }
-    if (used_iv) iv_closedir(dir);
-    else closedir(dir);
-  }
-  if (g.item_count > 1) {
-    int start = 0;
-    if (g.items[0].kind == 3) start++;
-    if (start < g.item_count && g.items[start].kind == 0) start++;
-    if (g.item_count - start > 1) {
-      qsort(g.items + start, (size_t)(g.item_count - start), sizeof(BrowseItem), cmp_item);
-    }
-  }
-}
-
 static int library_top(void) {
   return ui_top() + 108;
 }
@@ -547,7 +176,10 @@ static void draw_library(void) {
     if (g.items[i].kind == 2) books++;
     if (g.items[i].kind == 1) folders++;
   }
-  if (g.lib_open_failed) {
+  if (g.status[0]) {
+    SetFont(g.font_small, DGRAY);
+    DrawTextRect(MARGIN, top + 68, g.sw - 2 * MARGIN, 36, g.status, ALIGN_LEFT);
+  } else if (g.lib_open_failed) {
     SetFont(g.font_small, DGRAY);
     DrawTextRect(MARGIN, top + 68, g.sw - 2 * MARGIN, 36,
                  "Nie można otworzyć folderu. Odłącz USB i spróbuj ponownie.",
@@ -555,7 +187,7 @@ static void draw_library(void) {
   } else if (books == 0 && folders == 0) {
     SetFont(g.font_small, DGRAY);
     DrawTextRect(MARGIN, top + 68, g.sw - 2 * MARGIN, 36,
-                 "W tym folderze nie ma plików EPUB.",
+                 "Nie znaleziono plików EPUB. Odłącz USB i otwórz bibliotekę ponownie.",
                  ALIGN_LEFT);
   } else if (books == 0) {
     SetFont(g.font_small, DGRAY);
@@ -881,185 +513,6 @@ static void open_fonts(void) {
   if (!g.font_read_b) g.font_read_b = OpenFont(DEFAULTFONT, g.font_px, 1);
 }
 
-static void cache_path(char *out, size_t cap) {
-  snprintf(out, cap, "%s/%llx-%s-%s-v%d.bra", CACHE_DIR, g.book_hash, g.lang, g.level, ANALYSIS_VERSION);
-}
-
-static int write_str(FILE *f, int iv, const char *s) {
-  unsigned len = (unsigned)strlen(s ? s : "");
-  unsigned char hdr[2] = { (unsigned char)(len & 255), (unsigned char)((len >> 8) & 255) };
-  if (iv) {
-    if (iv_fwrite(hdr, 1, 2, f) != 2) return 0;
-    if (len && iv_fwrite(s, 1, (int)len, f) != (int)len) return 0;
-  } else {
-    if (fwrite(hdr, 1, 2, f) != 2) return 0;
-    if (len && fwrite(s, 1, len, f) != len) return 0;
-  }
-  return 1;
-}
-
-static int save_analysis(void) {
-  iv_mkdir(CACHE_DIR, 0755);
-  char path[640];
-  cache_path(path, sizeof(path));
-  FILE *f = iv_fopen(path, "wb");
-  int iv = 1;
-  if (!f) {
-    f = fopen(path, "wb");
-    iv = 0;
-  }
-  if (!f) return 0;
-  const char magic[4] = { 'B', 'R', 'A', 'N' };
-  if (iv) iv_fwrite(magic, 1, 4, f); else fwrite(magic, 1, 4, f);
-  unsigned count = (unsigned)g.book.count;
-  unsigned char hdr[4] = { (unsigned char)(count & 255), (unsigned char)((count >> 8) & 255),
-                           (unsigned char)((count >> 16) & 255), (unsigned char)((count >> 24) & 255) };
-  if (iv) iv_fwrite(hdr, 1, 4, f); else fwrite(hdr, 1, 4, f);
-  write_str(f, iv, g.book.title);
-  for (int c = 0; c < g.book.count; c++) {
-    write_str(f, iv, g.book.chapters[c].title);
-    unsigned bc = (unsigned)g.book.chapters[c].count;
-    unsigned char bh[4] = { (unsigned char)(bc & 255), (unsigned char)((bc >> 8) & 255),
-                            (unsigned char)((bc >> 16) & 255), (unsigned char)((bc >> 24) & 255) };
-    if (iv) iv_fwrite(bh, 1, 4, f); else fwrite(bh, 1, 4, f);
-    for (int b = 0; b < g.book.chapters[c].count; b++) {
-      Block *block = &g.book.chapters[c].blocks[b];
-      unsigned char meta[3] = { (unsigned char)block->heading, (unsigned char)(block->count & 255),
-                                (unsigned char)((block->count >> 8) & 255) };
-      if (iv) iv_fwrite(meta, 1, 3, f); else fwrite(meta, 1, 3, f);
-      for (int p = 0; p < block->count; p++) {
-        Piece *piece = &block->pieces[p];
-        write_str(f, iv, piece->text);
-        unsigned char flags[3] = { (unsigned char)piece->hard, (unsigned char)piece->gloss,
-                                   (unsigned char)(piece->zipf & 255) };
-        unsigned char ziphi = (unsigned char)((piece->zipf >> 8) & 255);
-        if (iv) {
-          iv_fwrite(flags, 1, 3, f);
-          iv_fwrite(&ziphi, 1, 1, f);
-        } else {
-          fwrite(flags, 1, 3, f);
-          fwrite(&ziphi, 1, 1, f);
-        }
-        write_str(f, iv, piece->lemma);
-        write_str(f, iv, piece->meaning);
-      }
-    }
-  }
-  close_file(f, iv);
-  return 1;
-}
-
-static int read_exact(FILE *f, int iv, void *buf, int n) {
-  unsigned char *p = (unsigned char *)buf;
-  int got = 0;
-  while (got < n) {
-    int r = iv ? iv_fread(p + got, 1, n - got, f) : (int)fread(p + got, 1, (size_t)(n - got), f);
-    if (r <= 0) return 0;
-    got += r;
-  }
-  return 1;
-}
-
-static char *read_str_file(FILE *f, int iv) {
-  unsigned char hdr[2];
-  if (!read_exact(f, iv, hdr, 2)) return NULL;
-  unsigned len = (unsigned)hdr[0] | ((unsigned)hdr[1] << 8);
-  char *s = (char *)malloc(len + 1);
-  if (!s) return NULL;
-  if (len && !read_exact(f, iv, s, (int)len)) {
-    free(s);
-    return NULL;
-  }
-  s[len] = '\0';
-  return s;
-}
-
-static int load_analysis(void) {
-  char path[640];
-  cache_path(path, sizeof(path));
-  FILE *f = iv_fopen(path, "rb");
-  int iv = 1;
-  if (!f) {
-    f = fopen(path, "rb");
-    iv = 0;
-  }
-  if (!f) return 0;
-  char magic[4];
-  unsigned char hdr[4];
-  if (!read_exact(f, iv, magic, 4) || memcmp(magic, "BRAN", 4) != 0 || !read_exact(f, iv, hdr, 4)) {
-    close_file(f, iv);
-    return 0;
-  }
-  int chapters = (int)(hdr[0] | (hdr[1] << 8) | (hdr[2] << 16) | (hdr[3] << 24));
-  if (chapters <= 0 || chapters > 2000) {
-    close_file(f, iv);
-    return 0;
-  }
-  Book book;
-  memset(&book, 0, sizeof(book));
-  book.title = read_str_file(f, iv);
-  book.chapters = (Chapter *)calloc((size_t)chapters, sizeof(Chapter));
-  if (!book.title || !book.chapters) {
-    close_file(f, iv);
-    book_free(&book);
-    return 0;
-  }
-  for (int c = 0; c < chapters; c++) {
-    book.chapters[c].title = read_str_file(f, iv);
-    unsigned char bh[4];
-    if (!book.chapters[c].title || !read_exact(f, iv, bh, 4)) {
-      close_file(f, iv);
-      book.count = c;
-      book_free(&book);
-      return 0;
-    }
-    int blocks = (int)(bh[0] | (bh[1] << 8) | (bh[2] << 16) | (bh[3] << 24));
-    if (blocks < 0 || blocks > 20000) {
-      close_file(f, iv);
-      book.count = c + 1;
-      book_free(&book);
-      return 0;
-    }
-    book.chapters[c].blocks = (Block *)calloc((size_t)(blocks ? blocks : 1), sizeof(Block));
-    book.chapters[c].count = blocks;
-    for (int b = 0; b < blocks; b++) {
-      unsigned char meta[3];
-      if (!read_exact(f, iv, meta, 3)) {
-        close_file(f, iv);
-        book.count = c + 1;
-        book_free(&book);
-        return 0;
-      }
-      int pieces = meta[1] | (meta[2] << 8);
-      book.chapters[c].blocks[b].heading = meta[0];
-      book.chapters[c].blocks[b].count = pieces;
-      book.chapters[c].blocks[b].pieces = (Piece *)calloc((size_t)(pieces ? pieces : 1), sizeof(Piece));
-      for (int p = 0; p < pieces; p++) {
-        Piece *piece = &book.chapters[c].blocks[b].pieces[p];
-        unsigned char flags[4];
-        piece->text = read_str_file(f, iv);
-        if (!piece->text || !read_exact(f, iv, flags, 4)) {
-          close_file(f, iv);
-          book.count = c + 1;
-          book_free(&book);
-          return 0;
-        }
-        piece->hard = flags[0];
-        piece->gloss = flags[1];
-        piece->zipf = (short)(flags[2] | (flags[3] << 8));
-        piece->lemma = read_str_file(f, iv);
-        piece->meaning = read_str_file(f, iv);
-      }
-    }
-    book.count = c + 1;
-  }
-  close_file(f, iv);
-  if (g.book_ready) book_free(&g.book);
-  g.book = book;
-  g.book_ready = 1;
-  return 1;
-}
-
 static int open_book_path(const char *path) {
   if (!g.lang[0] || !g.level[0]) {
     safe_copy(g.status, sizeof(g.status), "Najpierw wybierz język i poziom.");
@@ -1070,7 +523,7 @@ static int open_book_path(const char *path) {
   ShowHourglass();
   if (!ensure_lexicon()) {
     HideHourglass();
-    g.screen = SCR_START;
+    if (g.screen != SCR_LIBRARY) g.screen = SCR_START;
     draw_current();
     return 0;
   }
@@ -1101,7 +554,9 @@ static int open_book_path(const char *path) {
   if (load_analysis()) {
     if (owned) free(buf);
   } else {
+    drop_analysis();
     if (g.book_ready) book_free(&g.book);
+    g.book_ready = 0;
     char err[160];
     int ok = epub_load_mem(buf, sz, &g.book, err, sizeof(err));
     if (owned) free(buf);
@@ -1112,9 +567,17 @@ static int open_book_path(const char *path) {
       draw_current();
       return 0;
     }
-    analyze_book(&g.book, &g.lex, g.lang, g.level);
+    g.analysis = analyze_begin(&g.book, g.lang);
     g.book_ready = 1;
-    save_analysis();
+    if (!g.analysis) {
+      book_free(&g.book);
+      g.book_ready = 0;
+      HideHourglass();
+      safe_copy(g.status, sizeof(g.status), "Brak pamięci.");
+      g.screen = SCR_LIBRARY;
+      draw_current();
+      return 0;
+    }
   }
   safe_copy(g.book_path, sizeof(g.book_path), path);
   safe_copy(g.last_book, sizeof(g.last_book), path);
@@ -1124,25 +587,36 @@ static int open_book_path(const char *path) {
     if (remembered_chapter >= 0 && remembered_chapter < g.book.count) g.chapter = remembered_chapter;
     g.page = remembered_page < 0 ? 0 : remembered_page;
   }
+  if (!ensure_chapter(g.chapter)) {
+    HideHourglass();
+    safe_copy(g.status, sizeof(g.status), "Nie udało się przygotować rozdziału.");
+    g.screen = SCR_LIBRARY;
+    draw_current();
+    return 0;
+  }
   g.screen = SCR_READ;
   HideHourglass();
   save_prefs();
   draw_current();
+  schedule_prefetch();
   return 1;
 }
 
 static void turn_page(int dir) {
   if (!g.book_ready) return;
+  if (!ensure_chapter(g.chapter)) return;
   paginate_chapter();
   if (dir > 0) {
     if (g.page + 1 < g.page_count) g.page++;
     else if (g.chapter + 1 < g.book.count) {
+      if (!ensure_chapter(g.chapter + 1)) return;
       g.chapter++;
       g.page = 0;
     }
   } else {
     if (g.page > 0) g.page--;
     else if (g.chapter > 0) {
+      if (!ensure_chapter(g.chapter - 1)) return;
       g.chapter--;
       g.page = 0;
       paginate_chapter();
@@ -1152,6 +626,7 @@ static void turn_page(int dir) {
   g.screen = SCR_READ;
   save_prefs();
   draw_current();
+  schedule_prefetch();
 }
 
 static void change_font(int delta) {
@@ -1201,8 +676,10 @@ static int main_handler(int type, int par1, int par2) {
   }
   if (type == EVT_EXIT) {
     ClearTimer(splash_timer);
+    ClearTimer(prefetch_timer);
     save_prefs();
     if (g.dict_open) CloseDictionary();
+    drop_analysis();
     if (g.book_ready) book_free(&g.book);
     if (g.lex_ready) lexicon_free(&g.lex);
     free(g.pages);
@@ -1336,9 +813,11 @@ static int main_handler(int type, int par1, int par2) {
         safe_copy(g.cwd, sizeof(g.cwd), item->path);
         scan_library();
       } else {
+        g.status[0] = '\0';
         open_book_path(item->path);
         return 0;
       }
+      g.status[0] = '\0';
       draw_current();
     }
     return 0;

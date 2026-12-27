@@ -10,6 +10,9 @@ if(NOT CMAKE_CROSSCOMPILING)
 endif()
 
 set(EXECUTABLE_OUTPUT_PATH ${CMAKE_BINARY_DIR})
+# Device firmware loads libraries from its own paths. Do not bake the SDK rpath into the binary.
+set(CMAKE_SKIP_RPATH TRUE)
+set(CMAKE_SKIP_BUILD_RPATH TRUE)
 
 if(DEFINED PB_INCLUDE_DIRECTORIES)
   include_directories(${PB_INCLUDE_DIRECTORIES})
@@ -45,6 +48,9 @@ link_directories(${PB_DEPS}/lib)
 
 add_executable(beside.app
   main.c
+  device_fs.c
+  library.c
+  cache.c
   epub.c
   lexicon.c
   analyze.c
