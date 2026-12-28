@@ -99,6 +99,8 @@ unsigned long long fnv64(const unsigned char *data, size_t size);
 void find_data_dir(void);
 void save_prefs(void);
 void load_prefs(void);
+void launch_log(const char *msg);
+void install_crash_log(void);
 int ensure_lexicon(void);
 
 int cwd_is_root(void);

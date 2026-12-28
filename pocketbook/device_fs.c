@@ -1,9 +1,13 @@
 #include "app.h"
 
+#include <fcntl.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <ucontext.h>
+#include <unistd.h>
 
 void safe_copy(char *dst, size_t cap, const char *src) {
   if (!dst || cap == 0) return;
@@ -12,8 +16,8 @@ void safe_copy(char *dst, size_t cap, const char *src) {
 
 int file_exists(const char *path) {
   struct stat st;
-  if (iv_stat(path, &st) == 0) return 1;
-  return stat(path, &st) == 0;
+  if (stat(path, &st) == 0) return 1;
+  return iv_stat(path, &st) == 0;
 }
 
 FILE *open_device_file(const char *path, const char *mode, int *iv) {
@@ -35,9 +39,9 @@ void close_file(FILE *f, int iv) {
 static size_t file_size_of(const char *path) {
   struct stat st;
   memset(&st, 0, sizeof(st));
-  if (iv_stat(path, &st) == 0 && st.st_size > 0) return (size_t)st.st_size;
-  memset(&st, 0, sizeof(st));
   if (stat(path, &st) == 0 && st.st_size > 0) return (size_t)st.st_size;
+  memset(&st, 0, sizeof(st));
+  if (iv_stat(path, &st) == 0 && st.st_size > 0) return (size_t)st.st_size;
   return 0;
 }
 
@@ -105,41 +109,92 @@ void find_data_dir(void) {
     "beside-reader",
     "."
   };
+  launch_log("data-scan");
   for (int i = 0; i < 5; i++) {
     char probe[640];
     snprintf(probe, sizeof(probe), "%s/en-pl.brl", candidates[i]);
     if (file_exists(probe)) {
       safe_copy(g.data_dir, sizeof(g.data_dir), candidates[i]);
+      launch_log(g.data_dir);
       return;
     }
   }
   safe_copy(g.data_dir, sizeof(g.data_dir), "/mnt/ext1/beside-reader");
+  launch_log("data-missing");
+}
+
+void launch_log(const char *msg) {
+  FILE *f = fopen("/mnt/ext1/system/beside-launch.log", "a");
+  if (!f) f = fopen("/mnt/ext1/beside-launch.log", "a");
+  if (!f) return;
+  fprintf(f, "%s\n", msg ? msg : "");
+  fflush(f);
+  fclose(f);
+}
+
+static void crash_write(const char *text) {
+  int fd = open("/mnt/ext1/system/beside-launch.log", O_WRONLY | O_CREAT | O_APPEND, 0666);
+  if (fd < 0) fd = open("/mnt/ext1/beside-launch.log", O_WRONLY | O_CREAT | O_APPEND, 0666);
+  if (fd < 0) return;
+  if (text) write(fd, text, strlen(text));
+  close(fd);
+}
+
+static void crash_handler(int sig, siginfo_t *info, void *uctx) {
+  ucontext_t *uc = (ucontext_t *)uctx;
+  char buf[192];
+  unsigned long pc = 0;
+  unsigned long lr = 0;
+  if (uc) {
+#if defined(__arm__)
+    pc = (unsigned long)uc->uc_mcontext.arm_pc;
+    lr = (unsigned long)uc->uc_mcontext.arm_lr;
+#endif
+  }
+  int n = snprintf(buf, sizeof(buf), "crash sig=%d addr=%p pc=%lx lr=%lx\n",
+                   sig, info ? info->si_addr : NULL, pc, lr);
+  if (n > 0) crash_write(buf);
+  _exit(128 + sig);
+}
+
+void install_crash_log(void) {
+  struct sigaction sa;
+  memset(&sa, 0, sizeof(sa));
+  sa.sa_sigaction = crash_handler;
+  sa.sa_flags = SA_SIGINFO;
+  sigemptyset(&sa.sa_mask);
+  sigaction(SIGSEGV, &sa, NULL);
+  sigaction(SIGBUS, &sa, NULL);
+  sigaction(SIGILL, &sa, NULL);
+  sigaction(SIGABRT, &sa, NULL);
+  sigaction(SIGFPE, &sa, NULL);
 }
 
 void save_prefs(void) {
-  int iv = 0;
-  FILE *f = open_device_file(PREFS_PATH, "w", &iv);
-  if (!f) return;
-  char buf[1024];
-  int n = snprintf(buf, sizeof(buf),
-                   "lang=%s\nlevel=%s\nfont=%d\nbook=%s\nchapter=%d\npage=%d\n",
-                   g.lang, g.level, g.font_px,
-                   g.book_ready ? g.book_path : g.last_book,
-                   g.book_ready ? g.chapter : g.last_chapter,
-                   g.book_ready ? g.page : g.last_page);
-  if (n > 0) {
-    if (iv) iv_fwrite(buf, 1, n, f);
-    else fwrite(buf, 1, (size_t)n, f);
+  if (g.book_ready && g.book_path[0]) {
+    safe_copy(g.last_book, sizeof(g.last_book), g.book_path);
+    g.last_chapter = g.chapter;
+    g.last_page = g.page;
   }
-  close_file(f, iv);
+  FILE *f = fopen(PREFS_PATH, "w");
+  if (!f) return;
+  fprintf(f, "lang=%s\nlevel=%s\nfont=%d\nbook=%s\nchapter=%d\npage=%d\n",
+          g.lang, g.level, g.font_px, g.last_book, g.last_chapter, g.last_page);
+  fflush(f);
+  fclose(f);
 }
 
 void load_prefs(void) {
-  int iv = 0;
-  FILE *f = open_device_file(PREFS_PATH, "r", &iv);
-  if (!f) return;
+  /* Plain fopen already works on this reader: the launch log is written that way.
+     iv_fopen is the first call after the last successful startup log. */
+  FILE *f = fopen(PREFS_PATH, "r");
+  if (!f) {
+    launch_log("prefs-missing");
+    return;
+  }
+  launch_log("prefs-open");
   char line[800];
-  while ((iv ? iv_fgets(line, sizeof(line), f) : fgets(line, sizeof(line), f)) != NULL) {
+  while (fgets(line, sizeof(line), f) != NULL) {
     if (strncmp(line, "lang=", 5) == 0) {
       safe_copy(g.lang, sizeof(g.lang), line + 5);
       g.lang[strcspn(g.lang, "\r\n")] = '\0';
@@ -158,7 +213,8 @@ void load_prefs(void) {
       g.last_page = atoi(line + 5);
     }
   }
-  close_file(f, iv);
+  fclose(f);
+  launch_log("prefs-read");
 }
 
 int ensure_lexicon(void) {

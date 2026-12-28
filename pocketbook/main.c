@@ -28,7 +28,13 @@ App g;
 static void draw_current(void);
 static void splash_timer(void);
 
+__attribute__((constructor)) static void beside_constructed(void) {
+  install_crash_log();
+  launch_log("constructor");
+}
+
 static void init_splash_logos(void) {
+  launch_log("logo-copy");
   sable_mark.width = SABLE_MARK_W;
   sable_mark.height = SABLE_MARK_HEIGHT;
   sable_mark.depth = SABLE_MARK_DEPTH;
@@ -634,8 +640,8 @@ static void change_font(int delta) {
   if (next < 22 || next > 40) return;
   g.font_px = next;
   open_fonts();
-  save_prefs();
   g.page = 0;
+  save_prefs();
   draw_current();
 }
 
@@ -655,22 +661,30 @@ static void open_hit(int x, int y) {
 
 static int main_handler(int type, int par1, int par2) {
   if (type == EVT_INIT) {
+    install_crash_log();
+    launch_log("init");
     memset(&g, 0, sizeof(g));
     g.sw = ScreenWidth();
     g.sh = ScreenHeight();
+    launch_log("screen");
     g.font_px = 28;
     g.screen = SCR_SPLASH;
     load_prefs();
+    launch_log("prefs");
     find_data_dir();
+    launch_log("data");
     safe_copy(g.cwd, sizeof(g.cwd), "/mnt/ext1");
     init_splash_logos();
+    launch_log("logos");
     g.font_ui = OpenFont(DEFAULTFONT, 26, 1);
     g.font_ui_b = OpenFont(DEFAULTFONTB, 32, 1);
     g.font_small = OpenFont(DEFAULTFONT, 20, 1);
     g.font_credit = OpenFont(DEFAULTFONT, 18, 1);
     if (!g.font_ui_b) g.font_ui_b = g.font_ui;
     open_fonts();
+    launch_log("fonts");
     draw_splash();
+    launch_log("splash");
     SetHardTimer(SPLASH_TIMER, splash_timer, SPLASH_BRAND_MS);
     return 0;
   }
@@ -707,6 +721,7 @@ static int main_handler(int type, int par1, int par2) {
     if (par1 == KEY_BACK) {
       if (g.screen == SCR_DICT) g.screen = SCR_READ;
       else if (g.screen == SCR_READ) {
+        save_prefs();
         g.screen = SCR_LIBRARY;
         scan_library();
       } else if (g.screen == SCR_LIBRARY) {
@@ -831,12 +846,14 @@ static int main_handler(int type, int par1, int par2) {
     if (y >= g.sh - FOOT_H) {
       int fy = footer_y() + 12;
       if (hit_button(x, y, MARGIN, fy, 130, 60)) {
+        save_prefs();
         g.screen = SCR_LIBRARY;
         scan_library();
         draw_current();
         return 0;
       }
       if (hit_button(x, y, MARGIN + 142, fy, 120, 60)) {
+        save_prefs();
         g.screen = SCR_START;
         draw_current();
         return 0;
